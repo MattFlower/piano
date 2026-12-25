@@ -1,0 +1,14 @@
+{
+  "name": "midi-probe",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "probe": "node probe.js"
+  },
+  "dependencies": {
+    "@julusian/midi": "^3.6.0"
+  },
+  "allowScripts": {
+    "@julusian/midi@3.9.0": true
+  }
+}
