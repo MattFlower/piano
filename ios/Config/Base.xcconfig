@@ -1,0 +1,10 @@
+// Shared build settings. Personal settings go in Local.xcconfig (not committed);
+// copy Local.xcconfig.example to get started.
+
+PC_BUNDLE_ID = com.mattflower.PianoCoach
+
+// Empty: load the web app bundled inside the iPad app.
+// Set (in Local.xcconfig) to load the Vite dev server from the Mac instead.
+DEV_SERVER_URL =
+
+#include? "Local.xcconfig"

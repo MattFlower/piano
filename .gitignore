@@ -1,3 +1,10 @@
 node_modules/
 *.jsonl
 dist/
+# iOS
+ios/PianoCoach.xcodeproj/
+ios/build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+ios/Config/Local.xcconfig

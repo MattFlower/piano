@@ -1,0 +1,11 @@
+// Copy to Local.xcconfig (ignored by git) and fill in.
+
+// Your Apple Developer team ID (Xcode → Settings → Accounts, or developer.apple.com → Membership).
+DEVELOPMENT_TEAM = XXXXXXXXXX
+
+// Optional: a different bundle ID if com.mattflower.PianoCoach is taken on your team.
+// PC_BUNDLE_ID = com.example.PianoCoach
+
+// Optional, for development: load the Vite dev server running on the Mac (npm run dev in web/).
+// Use your Mac's address on the Wi-Fi. In xcconfig files "//" starts a comment, hence the $().
+// DEV_SERVER_URL = http:/$()/192.168.1.20:5173

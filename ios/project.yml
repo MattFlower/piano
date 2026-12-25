@@ -1,0 +1,48 @@
+# Generate the Xcode project with:  cd ios && xcodegen generate
+name: PianoCoach
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+targets:
+  PianoCoach:
+    type: application
+    platform: iOS
+    configFiles:
+      Debug: Config/Base.xcconfig
+      Release: Config/Base.xcconfig
+    sources:
+      - path: PianoCoach
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(PC_BUNDLE_ID)
+        TARGETED_DEVICE_FAMILY: "2" # iPad
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: NO # the web build step reads ../web
+    info:
+      path: PianoCoach/Info.plist
+      properties:
+        CFBundleDisplayName: Piano Coach
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Show the app's Documents folder (takes, exports) in the Files app.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # Only used when loading the Vite dev server from the Mac during development.
+        NSLocalNetworkUsageDescription: Loads the development version of Piano Coach from your Mac.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        PCDevServerURL: $(DEV_SERVER_URL)
+    postCompileScripts:
+      - name: Build web app
+        script: '"$SRCROOT/scripts/build-web.sh"'
+        basedOnDependencyAnalysis: false

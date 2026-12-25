@@ -5,13 +5,14 @@
   import { TakeSegmenter, type RawTake } from './lib/midi/segmenter';
   import { toMidiFile } from './lib/midi/smf';
   import type { Take, TimedEvent } from './lib/midi/types';
-  import { IndexedDbTakeStore } from './lib/storage/takes';
+  import { createTakeStore } from './lib/storage/takes';
+  import { isNativeApp, native } from './lib/native';
   import PianoRoll from './lib/ui/PianoRoll.svelte';
   import sample from './lib/midi/fixtures/p125-session.json';
 
   const IDLE_MS = 5000;
   const conn = new PianoConnection();
-  const store = new IndexedDbTakeStore();
+  const store = createTakeStore();
   const player = new TakePlayer((d, ts) => conn.send(d, ts));
 
   let takes = $state<Take[]>([]);
@@ -48,8 +49,9 @@
       selectedId ??= all[0]?.id ?? null;
     });
 
-    // Connect straight away if MIDI permission was granted before.
-    navigator.permissions
+    // Connect straight away in the iPad app, or if MIDI permission was granted before.
+    if (isNativeApp) void conn.connect();
+    else navigator.permissions
       ?.query({ name: 'midi' as PermissionName })
       .then((p) => {
         if (p.state === 'granted') void conn.connect();
@@ -94,13 +96,22 @@
     requestAnimationFrame(frame);
   }
 
-  function download(take: Take) {
-    const blob = new Blob([toMidiFile(take.events) as BlobPart], { type: 'audio/midi' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+  async function download(take: Take) {
+    const bytes = toMidiFile(take.events);
     const d = new Date(take.startedAt);
     const pad = (n: number) => String(n).padStart(2, '0');
-    a.download = `take-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.mid`;
+    const name = `take-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.mid`;
+    if (native) {
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      const base64 = btoa(binary);
+      const saved = await native.postMessage({ kind: 'export.save', name, base64 });
+      alert(`Saved ${saved} to Files › On My iPad › Piano Coach › Exports.`);
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'audio/midi' }));
+    a.download = name;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -221,7 +232,7 @@
             {:else}
               <button onclick={() => play(selected)} disabled={!conn.output} title={conn.output ? '' : 'Connect the piano to play back'}>▶ Play through piano</button>
             {/if}
-            <button class="quiet" onclick={() => download(selected)}>Download .mid</button>
+            <button class="quiet" onclick={() => download(selected)}>{isNativeApp ? 'Export .mid' : 'Download .mid'}</button>
             <button class="quiet danger" onclick={() => remove(selected)}>Delete</button>
           </div>
         </div>

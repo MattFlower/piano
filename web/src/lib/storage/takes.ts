@@ -1,7 +1,8 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import type { Take } from '../midi/types';
+import { native } from '../native';
 
-/** Where takes live. IndexedDB in the browser; the iPad shell will provide a file-backed version. */
+/** Where takes live: IndexedDB in the browser, JSON files inside the iPad app. */
 export interface TakeStore {
   list(): Promise<Take[]>;
   put(take: Take): Promise<void>;
@@ -33,4 +34,25 @@ export class IndexedDbTakeStore implements TakeStore {
   async delete(id: string): Promise<void> {
     await (await this.db).delete('takes', id);
   }
+}
+
+/** Takes saved as JSON files in the iPad app's Documents folder (visible in the Files app). */
+export class NativeTakeStore implements TakeStore {
+  async list(): Promise<Take[]> {
+    const all = (await native!.postMessage({ kind: 'store.list' })) as Take[];
+    return all.sort((a, b) => b.startedAt - a.startedAt);
+  }
+
+  async put(take: Take): Promise<void> {
+    // Copy into plain objects: Svelte state proxies can't cross the bridge.
+    await native!.postMessage({ kind: 'store.put', take: JSON.parse(JSON.stringify(take)) });
+  }
+
+  async delete(id: string): Promise<void> {
+    await native!.postMessage({ kind: 'store.delete', id });
+  }
+}
+
+export function createTakeStore(): TakeStore {
+  return native ? new NativeTakeStore() : new IndexedDbTakeStore();
 }
