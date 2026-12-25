@@ -147,7 +147,7 @@ Results from Module 1 shape Module 2.
 | 0 ✅ | **MIDI probe:** script on the Mac prints P-125 events (notes, velocity, pedal) and sends a test note back | **Yes** |
 | 1 ✅ | **Recorder (web, Chrome on the Mac):** record takes, list them, show a piano roll, replay a take through the piano | Yes |
 | 2 ✅ | **iPad shell:** Swift app with the Web MIDI shim and file storage; the recorder from M1 runs on the iPad with the piano plugged in | Yes |
-| 3 | **Score + matching:** render an ABC exercise, play it, get feedback after the attempt | Yes |
+| 3 ✅ | **Score + matching:** render an ABC exercise, play it, get feedback after the attempt | Yes |
 | 4 | **Lesson engine:** Learn/Recall/Perform modes, tempo ladder, correct ×3 gates; Unit 1–2 content | Yes |
 | 5 | **Scheduler + daily session builder** (FSRS) | — |
 | 6 | **Sight-reading generator, ear training through piano output, click + tap test** | Yes |
