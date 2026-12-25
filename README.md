@@ -19,3 +19,7 @@ Open http://localhost:5173 in Chrome, click **Connect to piano**, and allow MIDI
 - `tools/midi-probe`: command-line check of what the piano sends
 
 See `docs/DESIGN.md` for the plan and `docs/p125-midi.md` for what the piano sends.
+
+## License
+
+MIT. See `LICENSE`.
