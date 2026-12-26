@@ -10,8 +10,8 @@ export interface RawTake {
 }
 
 export interface SegmenterOptions {
-  /** Silence (no keys or pedal held) that ends a take. */
-  idleMs: number;
+  /** Silence (no keys or pedal held) that ends a take; may depend on how many notes the take has. */
+  idleMs: number | ((noteCount: number) => number);
   /** Close a take anyway after this long with no events at all (e.g. a lost note-off). */
   stuckMs: number;
 }
@@ -76,7 +76,8 @@ export class TakeSegmenter {
   tick(now: number): void {
     if (!this.current) return;
     const quiet = this.held.size === 0 && this.sustain < 64;
-    if (quiet && now - this.lastActivity >= this.opts.idleMs) this.finish();
+    const idleMs = typeof this.opts.idleMs === 'function' ? this.opts.idleMs(this.current.noteCount) : this.opts.idleMs;
+    if (quiet && now - this.lastActivity >= idleMs) this.finish();
     else if (now - this.lastEventTime >= this.opts.stuckMs) this.finish();
   }
 

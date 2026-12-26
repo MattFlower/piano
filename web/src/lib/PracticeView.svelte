@@ -3,23 +3,16 @@
   import { countIn } from './audio/click';
   import { unit1, type Exercise } from './exercises/unit1';
   import type { PianoConnection } from './midi/connection.svelte';
-  import { eventsToNotes, noteName, parse } from './midi/messages';
+  import { eventsToNotes, noteName, parse, pedalSpans, withPedal } from './midi/messages';
+  import { attempts, type Rating } from './practice-session.svelte';
   import { TakeSegmenter, type RawTake } from './midi/segmenter';
-  import { analyze, type Analysis } from './score/analyze';
+  import { analyze, pauseWhere, type Analysis } from './score/analyze';
   import type { Score } from './score/score';
   import ScoreView from './ui/ScoreView.svelte';
 
   let { conn }: { conn: PianoConnection } = $props();
 
   type Phase = 'ready' | 'countin' | 'listening' | 'rate' | 'done';
-  type Rating = 'rough' | 'mostly' | 'clean';
-  interface Attempt {
-    clean: boolean;
-    correct: number;
-    total: number;
-    tempoBpm: number | null;
-    rating: Rating | null;
-  }
 
   const exercises = unit1;
   const units = [...new Set(exercises.map((e) => e.unit))];
@@ -30,56 +23,88 @@
   let phase = $state<Phase>('ready');
   let analysis = $state.raw<Analysis | null>(null);
   let rating = $state<Rating | null>(null);
-  let attempts = $state<Record<string, Attempt[]>>({});
 
   const exercise = $derived(exercises.find((e) => e.id === exerciseId) ?? exercises[0]);
   const history = $derived(attempts[exercise.id] ?? []);
+  /** Attempts whose result may be shown: while the player rates the latest, it stays hidden. */
+  const settled = (id: string) => {
+    const list = attempts[id] ?? [];
+    return phase === 'rate' && id === exercise.id ? list.slice(0, -1) : list;
+  };
+  const shownTries = $derived(settled(exercise.id).length);
   const streak = $derived.by(() => {
+    const list = settled(exercise.id);
     let n = 0;
-    for (let i = history.length - 1; i >= 0 && history[i].clean; i--) n++;
+    for (let i = list.length - 1; i >= 0 && list[i].clean; i--) n++;
     return n;
   });
 
-  // Attempts end after a short silence: 2½ beats at the target tempo, at least 1.5 s.
+  // An attempt ends after a short silence once every written note has been played
+  // (2½ beats at the target tempo, at least 1.5 s). Before that, a pause to find the
+  // next note is a hesitation, not the end: wait 5 s.
   let segmenter: TakeSegmenter | null = null;
+  function newSegmenter() {
+    if (!score) return;
+    const written = score.notes.length;
+    const quickMs = Math.max(1500, 2.5 * (60000 / score.bpm));
+    segmenter = new TakeSegmenter(finishAttempt, { idleMs: (played) => (played >= written ? quickMs : 5000) });
+  }
   function onScore(s: Score) {
     score = s;
-    segmenter = new TakeSegmenter(finishAttempt, { idleMs: Math.max(1500, 2.5 * (60000 / s.bpm)) });
+    newSegmenter();
   }
 
+  /** The feedback on screen when the current take began, shown again if the take turns out to be a stray key. */
+  let previous: Analysis | null = null;
+
   function select(e: Exercise) {
+    stopCountIn();
     exerciseId = e.id;
     localStorage.setItem('practice.exercise', e.id);
     phase = 'ready';
     analysis = null;
+    previous = null;
+    newSegmenter(); // drop anything half played, even when reselecting the same exercise
   }
 
   function finishAttempt(raw: RawTake) {
     if (!score) return;
     // A stray key or two isn't an attempt.
     if (raw.noteCount < Math.min(3, score.notes.length)) {
-      phase = analysis ? 'done' : 'ready';
+      analysis = previous;
+      phase = previous ? 'done' : 'ready';
       return;
     }
-    analysis = analyze(score, eventsToNotes(raw.events, raw.durationMs));
+    const a = analyze(score, withPedal(eventsToNotes(raw.events, raw.durationMs), pedalSpans(raw.events, raw.durationMs)));
+    analysis = a;
     rating = null;
+    // Every attempt counts toward the streak, whether or not it gets rated.
+    attempts[exercise.id] = [...history, { clean: a.clean, correct: a.correct, total: a.total, tempoBpm: a.tempoBpm, rating: null }];
     phase = 'rate';
   }
 
-  function rate(r: Rating | null) {
-    if (!analysis) return;
+  function rate(r: Rating) {
+    const last = history.at(-1);
+    if (phase !== 'rate' || !last) return;
     rating = r;
-    const a = analysis;
-    attempts[exercise.id] = [...history, { clean: a.clean, correct: a.correct, total: a.total, tempoBpm: a.tempoBpm, rating: r }];
+    last.rating = r;
     phase = 'done';
   }
 
+  let countInAbort: AbortController | null = null;
+  function stopCountIn() {
+    countInAbort?.abort();
+    countInAbort = null;
+  }
   async function startCountIn() {
     if (!score) return;
+    stopCountIn();
+    const abort = (countInAbort = new AbortController());
     phase = 'countin';
     analysis = null;
-    await countIn(score.bpm, Math.round(score.beatsPerBar));
-    if (phase === 'countin') phase = 'ready';
+    previous = null;
+    await countIn(score.bpm, Math.round(score.beatsPerBar), abort.signal);
+    if (!abort.signal.aborted && phase === 'countin') phase = 'ready';
   }
 
   onMount(() => {
@@ -87,7 +112,7 @@
       if (!segmenter) return;
       const m = parse(data);
       if (m.kind === 'noteOn' && phase !== 'listening') {
-        if (phase === 'rate' && analysis) rate(null); // playing again skips the rating
+        previous = analysis; // playing again skips the rating
         phase = 'listening';
         analysis = null;
       }
@@ -97,13 +122,14 @@
     return () => {
       off();
       clearInterval(timer);
+      stopCountIn();
     };
   });
 
   /** Learned: clean STREAK_GOAL times in a row at some point (Duke 2009), not just once. */
   function isLearned(id: string): boolean {
     let run = 0;
-    for (const a of attempts[id] ?? []) {
+    for (const a of settled(id)) {
       run = a.clean ? run + 1 : 0;
       if (run >= STREAK_GOAL) return true;
     }
@@ -134,8 +160,9 @@
     for (const o of analysis.outcomes) {
       if (o.kind === 'wrong') list.push(`Bar ${o.expected.bar}: ${noteName(o.played.pitch)} instead of ${noteName(o.expected.pitch)}`);
       else if (o.kind === 'missed') list.push(`Bar ${o.expected.bar}: missed ${noteName(o.expected.pitch)}`);
+      else if (o.kind === 'correct' && o.short) list.push(`Bar ${o.expected.bar}: ${noteName(o.expected.pitch)} cut short`);
     }
-    for (const h of analysis.hesitations) list.push(`Pause before bar ${h.before.bar} (about ${h.extraBeats} extra beats)`);
+    for (const h of analysis.hesitations) list.push(`Pause in ${pauseWhere(h, score!)} (about ${h.extraBeats} extra beats)`);
     if (analysis.extra) list.push(`${analysis.extra} extra note${analysis.extra > 1 ? 's' : ''}`);
     return list;
   });
@@ -214,17 +241,17 @@
         {/if}
         {#if calibration}<p class="meta">{calibration}</p>{/if}
         <p class="legend">
-          <span class="key ok"></span>right <span class="key timing"></span>early/late <span class="key wrong"></span>wrong note <span class="key missed"></span>missed
+          <span class="key ok"></span>right <span class="key timing"></span>early, late or cut short <span class="key wrong"></span>wrong note <span class="key missed"></span>missed
         </p>
       </section>
     {/if}
 
-    {#if history.length}
+    {#if shownTries}
       <p class="meta streak">
         Clean in a row:
         {#each Array(STREAK_GOAL) as _, i}<span class={['pip', { on: i < streak }]}></span>{/each}
         {streak >= STREAK_GOAL ? ' — solid! Try it from memory next.' : ''}
-        · {history.length} {history.length === 1 ? 'try' : 'tries'} this session
+        · {shownTries} {shownTries === 1 ? 'try' : 'tries'} this session
       </p>
     {/if}
   </section>

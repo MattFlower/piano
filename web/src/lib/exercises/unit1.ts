@@ -42,7 +42,7 @@ export const unit1: Exercise[] = [
     id: 'u2-half-notes',
     unit: 'Unit 2 · Reading',
     title: 'Skips in half notes',
-    instructions: 'Each half note lasts two beats: count "1-2" for every note. These are skips: one key is jumped over each time.',
+    instructions: 'Each half note lasts two beats: count "1-2" for every note. Most moves are skips, jumping over one white key; two are steps to the very next white key. The staff shows which: a skip goes line to line or space to space.',
     abc: header(72) + '!1!C2 !3!E2 | !5!G2 !3!E2 | !2!D2 !4!F2 | !3!E4 |]',
   },
   {

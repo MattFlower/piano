@@ -5,7 +5,7 @@ import type { ExpectedNote, Score } from './score';
 export type Timing = 'ok' | 'early' | 'late';
 
 export type Outcome =
-  | { kind: 'correct'; expected: ExpectedNote; played: Note; offsetMs: number; timing: Timing }
+  | { kind: 'correct'; expected: ExpectedNote; played: Note; offsetMs: number; timing: Timing; short: boolean }
   | { kind: 'wrong'; expected: ExpectedNote; played: Note }
   | { kind: 'missed'; expected: ExpectedNote }
   | { kind: 'extra'; played: Note };
@@ -31,7 +31,7 @@ export interface Analysis {
   /** Typical distance from a steady pulse, as a fraction of a beat (0.05 = 5%). */
   unevenness: number | null;
   hesitations: Hesitation[];
-  /** Right notes, nothing extra, no hesitations, every note in time. */
+  /** Right notes, nothing extra, no hesitations, every note in time and held long enough. */
   clean: boolean;
   /** One thing to work on, phrased around the sound. */
   tip: string;
@@ -39,6 +39,11 @@ export interface Analysis {
 
 /** Notes starting within this window are treated as one chord when ordering. */
 const CHORD_WINDOW_MS = 40;
+
+/** Notes written this long or longer (in beats) are checked for being held. */
+const HELD_BEATS = 2;
+/** A held note is cut short when it sounds for less than this share of its written length. */
+const HELD_SHARE = 0.5;
 
 /** A note is early or late when it is further than this from the player's own steady pulse. */
 function timingTolerance(beatMs: number): number {
@@ -99,6 +104,15 @@ export function analyze(score: Score, playedNotes: Note[]): Analysis {
     unevenness = Math.round(median(points.map((p) => Math.abs(residual(p)) / beatMs)) * 1000) / 1000;
   }
 
+  // Long notes should ring: a half note or longer that sounds for under half its length was cut short.
+  // (Played notes arrive with the sustain pedal already applied to their ends.)
+  const lengthBeatMs = beatMs > 0 ? beatMs : 60000 / score.bpm;
+  for (const o of outcomes) {
+    if (o.kind === 'correct' && o.expected.beats >= HELD_BEATS) {
+      o.short = o.played.end - o.played.start < HELD_SHARE * o.expected.beats * lengthBeatMs;
+    }
+  }
+
   const count = (k: Outcome['kind']) => outcomes.filter((o) => o.kind === k).length;
   const byExpected = new Map<number, Outcome>();
   for (const o of outcomes) if (o.kind !== 'extra') byExpected.set(o.expected.id, o);
@@ -117,11 +131,14 @@ export function analyze(score: Score, playedNotes: Note[]): Analysis {
     clean: false,
     tip: '',
   };
+  // Notes written one after another but struck together leave no rhythm to judge.
+  const rhythmHeard = beatMs > 0 || new Set(expected.map((e) => e.beat)).size < 3;
   result.clean =
+    rhythmHeard &&
     result.correct === result.total &&
     result.extra === 0 &&
     hesitations.length === 0 &&
-    outcomes.every((o) => o.kind !== 'correct' || o.timing === 'ok');
+    outcomes.every((o) => o.kind !== 'correct' || (o.timing === 'ok' && !o.short));
   result.tip = chooseTip(result, score);
   return result;
 }
@@ -140,7 +157,47 @@ function match(expected: ExpectedNote[], playedNotes: Note[]): Outcome[] {
   ).map((g) => g.sort((a, b) => a.pitch - b.pitch));
 
   if (writtenGroups.length === playedGroups.length) return writtenGroups.flatMap((w, i) => matchChord(w, playedGroups[i]));
-  return align(expected, playedGroups.flat());
+  const played = playedGroups.flat();
+  const plain = align(expected, played);
+  return shiftedHand(expected, played, plain) ?? plain;
+}
+
+/**
+ * A hand in the wrong place, when the note count also differs (it stopped early,
+ * or a stray key crept in). Plain alignment would line up the few pitches that
+ * happen to agree. Instead, try the playing moved back by each number of white
+ * keys; if one shift explains far more of it, the hand was off by that much, and
+ * every note it played is shown as wrong.
+ */
+function shiftedHand(expected: ExpectedNote[], played: Note[], plain: Outcome[]): Outcome[] | null {
+  const right = (os: Outcome[]) => os.filter((o) => o.kind === 'correct').length;
+  let best: { outcomes: Outcome[]; original: Map<Note, Note>; right: number } | null = null;
+  for (let size = 1; size <= 14; size++) {
+    for (const k of [size, -size]) {
+      const original = new Map<Note, Note>();
+      const moved = played.map((p) => {
+        const key = whiteKey(p.pitch);
+        const m = { ...p, pitch: key === null ? -1 : whiteKeyPitch(key - k) };
+        original.set(m, p);
+        return m;
+      });
+      const outcomes = align(expected, moved);
+      // On a tie, prefer the reading where the first note played is the first note written:
+      // playing is what starts an attempt.
+      const r = right(outcomes) + (outcomes[0]?.kind === 'correct' && outcomes[0].expected.id === 0 ? 0.5 : 0);
+      if (!best || r > best.right) best = { outcomes, original, right: r };
+    }
+  }
+  if (!best) return null;
+  const found = right(best.outcomes);
+  if (found < 3 || found < right(plain) + 2 || found < 0.6 * expected.length) return null;
+  const { outcomes, original } = best;
+  const real = (n: Note) => original.get(n)!;
+  return outcomes.map((o): Outcome => {
+    if (o.kind === 'correct' || o.kind === 'wrong') return { kind: 'wrong', expected: o.expected, played: real(o.played) };
+    if (o.kind === 'extra') return { kind: 'extra', played: real(o.played) };
+    return o;
+  });
 }
 
 /** Consecutive runs of items that belong with the first item of the run. */
@@ -161,7 +218,7 @@ function matchChord(written: ExpectedNote[], played: Note[]): Outcome[] {
   const out: Outcome[] = [];
   for (const e of written) {
     const k = unused.findIndex((p) => p.pitch === e.pitch);
-    if (k >= 0) out.push({ kind: 'correct', expected: e, played: unused.splice(k, 1)[0], offsetMs: 0, timing: 'ok' });
+    if (k >= 0) out.push({ kind: 'correct', expected: e, played: unused.splice(k, 1)[0], offsetMs: 0, timing: 'ok', short: false });
     else left.push(e);
   }
   // The leftovers pair up low to high as wrong notes; any remainder is missed or extra.
@@ -171,22 +228,59 @@ function matchChord(written: ExpectedNote[], played: Note[]): Outcome[] {
 }
 
 /**
+ * Rough beat positions for the played notes, at the player's typical note spacing,
+ * for each of a few guesses at which written beat the first played note fell on.
+ */
+function timeMaps(expected: ExpectedNote[], played: Note[]): number[][] {
+  const beats = [...new Set(expected.map((e) => e.beat))];
+  const writtenGaps = beats.slice(1).map((b, i) => b - beats[i]);
+  const playedGaps = played.slice(1).map((p, i) => p.start - played[i].start).filter((d) => d > CHORD_WINDOW_MS);
+  if (!writtenGaps.length || !playedGaps.length) return [];
+  const beatMs = median(playedGaps) / median(writtenGaps);
+  return beats.slice(0, 3).map((anchor) => played.map((p) => anchor + (p.start - played[0].start) / beatMs));
+}
+
+/**
  * Global sequence alignment (Needleman–Wunsch) of expected against played notes.
  * Matching pitches cost nothing, a wrong note costs a little less than a miss
  * plus an extra, and nearby wrong notes are preferred over distant ones.
+ *
+ * Among alignments that are equally good by pitch, such as which of several
+ * repeated notes was skipped, timing decides: each played note should sit near
+ * its written beat. The first played note is tried on each of the first few
+ * written beats, since the first written note may be the one skipped; on a tie
+ * the earliest wins.
  */
 function align(expected: ExpectedNote[], played: Note[]): Outcome[] {
+  const maps = timeMaps(expected, played);
+  if (!maps.length) return alignWith(expected, played, null).outcomes;
+  let best = alignWith(expected, played, maps[0]);
+  for (const map of maps.slice(1)) {
+    const next = alignWith(expected, played, map);
+    if (next.cost < best.cost) best = next;
+  }
+  return best.outcomes;
+}
+
+function alignWith(expected: ExpectedNote[], played: Note[], beatOf: number[] | null): { cost: number; outcomes: Outcome[] } {
   const n = expected.length;
   const m = played.length;
   const GAP = 1;
-  const sub = (e: ExpectedNote, p: Note) => (e.pitch === p.pitch ? 0 : 1.5 + Math.min(Math.abs(e.pitch - p.pitch), 12) / 100);
+  // Far too small to outweigh any pitch cost (whose steps are 0.01), even summed over a long piece.
+  const TIMING_TIEBREAK = 1e-5;
+  const sub = (i: number, j: number) => {
+    const e = expected[i];
+    const p = played[j];
+    const pitchCost = e.pitch === p.pitch ? 0 : 1.5 + Math.min(Math.abs(e.pitch - p.pitch), 12) / 100;
+    return pitchCost + (beatOf ? TIMING_TIEBREAK * Math.min(Math.abs(beatOf[j] - e.beat), 10) : 0);
+  };
 
   const cost: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
   for (let i = 1; i <= n; i++) cost[i][0] = i * GAP;
   for (let j = 1; j <= m; j++) cost[0][j] = j * GAP;
   for (let i = 1; i <= n; i++) {
     for (let j = 1; j <= m; j++) {
-      cost[i][j] = Math.min(cost[i - 1][j - 1] + sub(expected[i - 1], played[j - 1]), cost[i - 1][j] + GAP, cost[i][j - 1] + GAP);
+      cost[i][j] = Math.min(cost[i - 1][j - 1] + sub(i - 1, j - 1), cost[i - 1][j] + GAP, cost[i][j - 1] + GAP);
     }
   }
 
@@ -194,10 +288,10 @@ function align(expected: ExpectedNote[], played: Note[]): Outcome[] {
   let i = n;
   let j = m;
   while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && cost[i][j] === cost[i - 1][j - 1] + sub(expected[i - 1], played[j - 1])) {
+    if (i > 0 && j > 0 && cost[i][j] === cost[i - 1][j - 1] + sub(i - 1, j - 1)) {
       const e = expected[i - 1];
       const p = played[j - 1];
-      out.push(e.pitch === p.pitch ? { kind: 'correct', expected: e, played: p, offsetMs: 0, timing: 'ok' } : { kind: 'wrong', expected: e, played: p });
+      out.push(e.pitch === p.pitch ? { kind: 'correct', expected: e, played: p, offsetMs: 0, timing: 'ok', short: false } : { kind: 'wrong', expected: e, played: p });
       i--;
       j--;
     } else if (i > 0 && cost[i][j] === cost[i - 1][j] + GAP) {
@@ -208,7 +302,7 @@ function align(expected: ExpectedNote[], played: Note[]): Outcome[] {
       j--;
     }
   }
-  return out.reverse();
+  return { cost: cost[n][m], outcomes: out.reverse() };
 }
 
 function median(xs: number[]): number {
@@ -219,6 +313,12 @@ function median(xs: number[]): number {
 }
 
 type TipInput = Omit<Analysis, 'tip'>;
+
+/** Where a pause happened: "the move from bar 1 into bar 2" when it fell on a barline, otherwise "bar 2". */
+export function pauseWhere(h: Hesitation, score: Score): string {
+  const bar = h.before.bar;
+  return h.before.beat % score.beatsPerBar < 1e-6 && bar > 1 ? `the move from bar ${bar - 1} into bar ${bar}` : `bar ${bar}`;
+}
 
 /** One focused suggestion. Order: wrong/missed notes, pauses, uneven timing, extra notes, then encouragement. */
 export function chooseTip(a: TipInput, score: Score): string {
@@ -235,10 +335,11 @@ export function chooseTip(a: TipInput, score: Score): string {
         : `${noteName(firstProblem.expected.pitch)} was missed`;
     return `Bar ${bar}: ${what}. Play bar ${bar} slowly until it's right three times in a row, then the whole piece.`;
   }
+  if (a.tempoBpm === null && a.correct === a.total && new Set(score.notes.map((n) => n.beat)).size >= 3) {
+    return 'All the right notes, but struck together instead of one after another. Play them in rhythm, one at a time.';
+  }
   if (a.hesitations.length) {
-    const bar = a.hesitations[0].before.bar;
-    const into = a.hesitations[0].before.beat % score.beatsPerBar < 1e-6 && bar > 1 ? `the move from bar ${bar - 1} into bar ${bar}` : `bar ${bar}`;
-    return `There was a pause in ${into}. Practice just that spot slowly, so the notes flow without stopping.`;
+    return `There was a pause in ${pauseWhere(a.hesitations[0], score)}. Practice just that spot slowly, so the notes flow without stopping.`;
   }
   const offBeat = a.outcomes.filter((o) => o.kind === 'correct' && o.timing !== 'ok');
   if (offBeat.length) {
@@ -247,6 +348,12 @@ export function chooseTip(a: TipInput, score: Score): string {
     return early >= offBeat.length / 2
       ? `Some notes came early (rushing), starting in bar ${bar}. Count aloud and let each note take its full time.`
       : `Some notes came late, starting in bar ${bar}. Count aloud and keep the beat going even when the next note is tricky.`;
+  }
+  const short = a.outcomes.find((o): o is Extract<Outcome, { kind: 'correct' }> => o.kind === 'correct' && o.short);
+  if (short) {
+    const beats = short.expected.beats;
+    const last = short.expected.id === a.total - 1;
+    return `Bar ${short.expected.bar}: the ${noteName(short.expected.pitch)} was cut short. Hold it for all ${beats} beats${last ? ' and let it ring to the end' : ', until the next note'}.`;
   }
   if (a.extra > 0) return 'All the right notes, plus a few extra. Slow down a little so every note is deliberate.';
   if (a.tempoBpm && a.tempoBpm < score.bpm * 0.8) return `Clean! You played at ${a.tempoBpm} bpm. When it feels easy, nudge it toward ${score.bpm}.`;
@@ -259,13 +366,18 @@ function whiteKey(pitch: number): number | null {
   return step === null ? null : Math.floor(pitch / 12) * 7 + step;
 }
 
+/** The pitch of a white key counted as in `whiteKey`. */
+function whiteKeyPitch(key: number): number {
+  return Math.floor(key / 7) * 12 + [0, 2, 4, 5, 7, 9, 11][((key % 7) + 7) % 7];
+}
+
 /**
  * When every note is wrong by the same distance, the hand started in the wrong place.
  * Saying so beats listing each note.
  */
 function handShift(outcomes: Outcome[]): string | null {
   const wrong = outcomes.filter((o): o is Extract<Outcome, { kind: 'wrong' }> => o.kind === 'wrong');
-  if (wrong.length < 3 || wrong.length !== outcomes.length) return null;
+  if (wrong.length < 3 || outcomes.some((o) => o.kind === 'correct')) return null;
 
   const whiteSteps = wrong.map((o) => {
     const [e, p] = [whiteKey(o.expected.pitch), whiteKey(o.played.pitch)];
@@ -291,8 +403,9 @@ function handShift(outcomes: Outcome[]): string | null {
   } else return null;
 
   const first = wrong[0];
-  return (
-    `Every note was ${distance} too ${up ? 'high' : 'low'}: you started on ${noteName(first.played.pitch)}, ` +
-    `and the music starts on ${noteName(first.expected.pitch)}. Find the first note before you begin, then play it again.`
-  );
+  const where =
+    first.expected.id === 0
+      ? `you started on ${noteName(first.played.pitch)}, and the music starts on ${noteName(first.expected.pitch)}`
+      : `you played ${noteName(first.played.pitch)} where ${noteName(first.expected.pitch)} is written`;
+  return `Your hand was ${distance} too ${up ? 'high' : 'low'}: ${where}. Find the first note before you begin, then play it again.`;
 }

@@ -113,7 +113,7 @@
     <ul>
       {#each recorder.takes as take (take.id)}
         <li>
-          <button class={["take", { active: take.id === selectedId }]} onclick={() => (selectedId = take.id)}>
+          <button class={["take", { active: take.id === selected?.id }]} onclick={() => (selectedId = take.id)}>
             <span class="when">{when(take.startedAt)}</span>
             <span class="meta">{clock(take.durationMs)} · {take.noteCount} notes{playingId === take.id ? ' · ▶' : ''}</span>
           </button>

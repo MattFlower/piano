@@ -1,5 +1,6 @@
 <script lang="ts">
   import abcjs from 'abcjs';
+  import { untrack } from 'svelte';
   import type { Analysis, Outcome } from '../score/analyze';
   import { scoreFromTune, type Score } from '../score/score';
 
@@ -26,14 +27,15 @@
     });
     const s = scoreFromTune(tune);
     score = s;
-    onscore?.(s);
+    // Whatever the parent reads in its handler must not become a dependency of this render.
+    untrack(() => onscore?.(s));
   });
 
   /** Worst outcome wins for a chord drawn as one element. */
   const rank: Record<string, number> = { 'pc-ok': 0, 'pc-timing': 1, 'pc-missed': 2, 'pc-wrong': 3 };
   function cls(o: Outcome | undefined): string {
     if (!o || o.kind === 'extra') return 'pc-missed';
-    if (o.kind === 'correct') return o.timing === 'ok' ? 'pc-ok' : 'pc-timing';
+    if (o.kind === 'correct') return o.timing === 'ok' && !o.short ? 'pc-ok' : 'pc-timing';
     return o.kind === 'wrong' ? 'pc-wrong' : 'pc-missed';
   }
 

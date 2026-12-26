@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import fixture from './fixtures/p125-session.json';
-import { eventsToNotes, noteName, pedalSpans } from './messages';
+import { eventsToNotes, noteName, pedalSpans, withPedal } from './messages';
 import { TakePlayer, type PlayerClock } from './player';
 import { TakeSegmenter, type RawTake } from './segmenter';
 import { toMidiFile } from './smf';
@@ -70,7 +70,38 @@ describe('pedalSpans', () => {
   });
 });
 
+describe('withPedal', () => {
+  it('lets a note released under the pedal ring until the pedal comes up', () => {
+    const notes = [
+      { pitch: 60, start: 0, end: 300, velocity: 60 },
+      { pitch: 62, start: 400, end: 2500, velocity: 60 },
+    ];
+    const out = withPedal(notes, [{ start: 200, end: 2000 }]);
+    expect(out[0].end).toBe(2000); // released at 300 with the pedal down
+    expect(out[1].end).toBe(2500); // released after the pedal came up
+  });
+});
+
 describe('TakeSegmenter', () => {
+  it('can wait longer before the expected number of notes has been played', () => {
+    const takes: RawTake[] = [];
+    const seg = new TakeSegmenter((t) => takes.push(t), { idleMs: (n) => (n >= 3 ? 1000 : 5000) });
+    const tap = (pitch: number, t: number) => {
+      seg.push([0x90, pitch, 60], t);
+      seg.push([0x80, pitch, 64], t + 100);
+    };
+    tap(60, 0);
+    tap(62, 500);
+    seg.tick(3000); // a 2.4 s pause after two notes: still the same attempt
+    expect(takes).toHaveLength(0);
+    tap(64, 3200);
+    seg.tick(4000);
+    expect(takes).toHaveLength(0);
+    seg.tick(4400); // three notes in, 1.1 s of quiet ends it
+    expect(takes).toHaveLength(1);
+    expect(takes[0].noteCount).toBe(3);
+  });
+
   function run(feed: (s: TakeSegmenter) => void, idleMs = 5000) {
     const takes: RawTake[] = [];
     const s = new TakeSegmenter((t) => takes.push(t), { idleMs });

@@ -1,7 +1,7 @@
 import abcjs from 'abcjs';
 import { describe, expect, it } from 'vitest';
 import type { Note } from '../midi/types';
-import { analyze } from './analyze';
+import { analyze, pauseWhere } from './analyze';
 import { scoreFromTune, type Score } from './score';
 
 const parse = (abc: string): Score => scoreFromTune(abcjs.parseOnly(abc)[0]);
@@ -92,9 +92,46 @@ describe('analyze', () => {
     expect(a.wrong).toBe(5);
     expect(a.missed + a.extra + a.correct).toBe(0);
     expect(a.tempoBpm).toBe(60);
-    expect(a.tip).toContain('3 white keys too high');
+    expect(a.tip).toContain('Your hand was 3 white keys too high');
     expect(a.tip).toContain('started on F3');
     expect(a.tip).toContain('starts on C3');
+  });
+
+  it('a hand in the wrong place is still found when the note count differs', () => {
+    const s = parse(`X:1\nM:4/4\nL:1/4\nQ:1/4=60\nK:C clef=bass\nC, D, E, F, | G,4 |]`);
+    const at = (pitches: number[]) => pitches.map((pitch, i) => ({ pitch, start: i * 1000, end: i * 1000 + 900, velocity: 50 }));
+    // Started on F3 and stopped after four notes.
+    const stopped = analyze(s, at([53, 55, 57, 59]));
+    expect(stopped.wrong).toBe(4);
+    expect(stopped.correct).toBe(0);
+    expect(stopped.missed).toBe(1);
+    expect(stopped.byExpected.get(0)?.kind).toBe('wrong');
+    expect(stopped.tip).toContain('Your hand was 3 white keys too high: you started on F3');
+    // All five, plus a stray key at the end.
+    const stray = analyze(s, at([53, 55, 57, 59, 60, 62]));
+    expect(stray.wrong).toBe(5);
+    expect(stray.extra).toBe(1);
+    expect(stray.tip).toContain('3 white keys too high');
+    // A right performance with one note skipped is not mistaken for a shift.
+    const skipped = analyze(s, at([48, 50, 53, 55]));
+    expect(skipped.correct).toBe(4);
+    expect(skipped.missed).toBe(1);
+  });
+
+  it('a long note cut short is not clean; the pedal counts as holding it', () => {
+    const notes = perform(score); // the last note is a whole note, 4 beats at 1000 ms
+    const tapped = notes.map((n, i) => (i === 4 ? { ...n, end: n.start + 150 } : n));
+    const a = analyze(score, tapped);
+    const last = a.byExpected.get(4);
+    expect(last?.kind === 'correct' && last.short).toBe(true);
+    expect(a.clean).toBe(false);
+    expect(a.tip).toContain('G4 was cut short. Hold it for all 4 beats');
+    // Held for two and a half beats: long enough.
+    const held = notes.map((n, i) => (i === 4 ? { ...n, end: n.start + 2500 } : n));
+    expect(analyze(score, held).clean).toBe(true);
+    // Quarter notes may be short and detached.
+    const detached = notes.map((n, i) => (i < 4 ? { ...n, end: n.start + 120 } : n));
+    expect(analyze(score, detached).clean).toBe(true);
   });
 
   it('names a one-key shift and an octave shift', () => {
@@ -200,6 +237,40 @@ describe('analyze', () => {
     const a = analyze(s, notes);
     expect(a.correct).toBe(6);
     expect(a.extra + a.wrong + a.missed).toBe(0);
+  });
+
+  it('notes written in sequence but struck as one chord are not clean', () => {
+    const notes = score.notes.map((n) => ({ pitch: n.pitch, start: 1000, end: 2000, velocity: 60 }));
+    const a = analyze(score, notes);
+    expect(a.clean).toBe(false);
+    expect(a.tip).toContain('one at a time');
+  });
+
+  it('a skipped repeated note is placed where the gap in time is', () => {
+    const s = parse(`X:1\nM:4/4\nL:1/4\nQ:1/4=66\nK:C\nC C C C | C C C C | C2 C2 | C4 |]`);
+    const all = perform(s);
+    const lastMissing = analyze(s, all.slice(0, -1));
+    expect(lastMissing.byExpected.get(10)?.kind).toBe('missed');
+    expect(lastMissing.correct).toBe(10);
+    expect(lastMissing.outcomes.every((o) => o.kind !== 'correct' || o.timing === 'ok')).toBe(true);
+    const fifthMissing = analyze(s, all.filter((_, i) => i !== 4));
+    expect(fifthMissing.byExpected.get(4)?.kind).toBe('missed');
+    const firstMissing = analyze(s, all.slice(1));
+    expect(firstMissing.byExpected.get(0)?.kind).toBe('missed');
+    expect(firstMissing.hesitations).toHaveLength(0);
+    expect(firstMissing.outcomes.every((o) => o.kind !== 'correct' || o.timing === 'ok')).toBe(true);
+  });
+
+  it('a pause inside a bar is placed in that bar, not before it', () => {
+    const notes = perform(score);
+    for (const n of notes.slice(2)) {
+      n.start += 900; // stop between D and E
+      n.end += 900;
+    }
+    const a = analyze(score, notes);
+    expect(a.hesitations).toHaveLength(1);
+    expect(pauseWhere(a.hesitations[0], score)).toBe('bar 1');
+    expect(a.tip).toContain('pause in bar 1.');
   });
 
   it('copes with nothing played', () => {

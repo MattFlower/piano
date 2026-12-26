@@ -55,6 +55,14 @@ export function eventsToNotes(events: TimedEvent[], endTime?: number): Note[] {
   return notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
 }
 
+/** How long notes actually sounded: a key released with the sustain pedal down rings on until the pedal comes up. */
+export function withPedal(notes: Note[], pedal: PedalSpan[]): Note[] {
+  return notes.map((n) => {
+    const span = pedal.find((p) => p.start <= n.end && n.end < p.end);
+    return span ? { ...n, end: span.end } : n;
+  });
+}
+
 /** Spans where the sustain pedal (CC64) was at or above half-way. */
 export function pedalSpans(events: TimedEvent[], endTime?: number): PedalSpan[] {
   const spans: PedalSpan[] = [];
