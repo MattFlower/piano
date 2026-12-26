@@ -100,7 +100,15 @@
     };
   });
 
-  const hasCleanRun = (id: string) => (attempts[id] ?? []).some((a) => a.clean);
+  /** Learned: clean STREAK_GOAL times in a row at some point (Duke 2009), not just once. */
+  function isLearned(id: string): boolean {
+    let run = 0;
+    for (const a of attempts[id] ?? []) {
+      run = a.clean ? run + 1 : 0;
+      if (run >= STREAK_GOAL) return true;
+    }
+    return false;
+  }
 
   function steadiness(u: number | null): string {
     if (u === null) return '—';
@@ -141,7 +149,7 @@
         {#each exercises.filter((e) => e.unit === unit) as e (e.id)}
           <li>
             <button class={['take', { active: e.id === exercise.id }]} onclick={() => select(e)}>
-              <span class="when">{e.title}{hasCleanRun(e.id) ? ' ✓' : ''}</span>
+              <span class="when">{e.title}{isLearned(e.id) ? ' ✓' : ''}</span>
             </button>
           </li>
         {/each}
