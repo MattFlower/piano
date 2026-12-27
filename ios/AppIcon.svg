@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Source for PianoCoach/Assets.xcassets/AppIcon.appiconset/AppIcon.png: rsvg-convert -w 1024 -h 1024 AppIcon.svg | magick - -alpha off AppIcon.png -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2823"/>
+      <stop offset="1" stop-color="#14120f"/>
+    </linearGradient>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9e2d5"/>
+      <stop offset="0.25" stop-color="#f7f2e8"/>
+      <stop offset="1" stop-color="#fffdf8"/>
+    </linearGradient>
+    <linearGradient id="lip" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d9d0c0"/>
+      <stop offset="1" stop-color="#b9ae9b"/>
+    </linearGradient>
+    <linearGradient id="black" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#151311"/>
+      <stop offset="1" stop-color="#2a2622"/>
+    </linearGradient>
+    <linearGradient id="blackTop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3d3832"/>
+      <stop offset="1" stop-color="#24201c"/>
+    </linearGradient>
+    <linearGradient id="felt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b8432f"/>
+      <stop offset="1" stop-color="#8a2c20"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-10%" width="160%" height="130%">
+      <feDropShadow dx="0" dy="14" stdDeviation="12" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <!-- red felt strip behind the keys -->
+  <rect x="0" y="262" width="1024" height="46" fill="url(#felt)"/>
+
+  <!-- white keys: partial E, F G A B, partial C -->
+  <g>
+    <g id="wk">
+      <rect x="-88" y="300" width="192" height="590" rx="22" fill="url(#lip)"/>
+      <rect x="-88" y="300" width="192" height="556" rx="20" fill="url(#white)"/>
+    </g>
+    <use href="#wk" x="200"/>
+    <use href="#wk" x="400"/>
+    <use href="#wk" x="600"/>
+    <use href="#wk" x="800"/>
+    <use href="#wk" x="1000"/>
+  </g>
+  <!-- shadow the felt casts on the key tops -->
+  <rect x="0" y="300" width="1024" height="26" fill="#000" opacity="0.18"/>
+
+  <!-- black keys: F#, G#, A# -->
+  <g filter="url(#shadow)">
+    <g id="bk">
+      <rect x="252" y="290" width="120" height="372" rx="14" fill="url(#black)"/>
+      <rect x="266" y="290" width="92" height="336" rx="10" fill="url(#blackTop)"/>
+      <rect x="276" y="300" width="10" height="300" rx="5" fill="#fff" opacity="0.08"/>
+    </g>
+    <use href="#bk" x="200"/>
+    <use href="#bk" x="400"/>
+  </g>
+</svg>
