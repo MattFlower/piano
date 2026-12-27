@@ -282,8 +282,8 @@ describe('analyze', () => {
 });
 
 describe('exercises', async () => {
-  const { unit1 } = await import('../exercises/unit1');
-  it.each(unit1.map((e) => [e.id, e] as const))('%s parses into playable notes', (_id, e) => {
+  const { module1 } = await import('../exercises/module1');
+  it.each(module1.map((e) => [e.id, e] as const))('%s parses into playable notes', (_id, e) => {
     const [tune] = abcjs.parseOnly(e.abc);
     expect(tune.warnings ?? []).toEqual([]);
     const s = scoreFromTune(tune);

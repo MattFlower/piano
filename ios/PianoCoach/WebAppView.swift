@@ -87,6 +87,12 @@ final class WebAppCoordinator: NSObject, WKScriptMessageHandlerWithReply, WKUIDe
             case "store.delete":
                 try storage.deleteTake(body["id"] as? String ?? "")
                 replyHandler(true, nil)
+            case "data.get":
+                replyHandler(try storage.getData(body["key"] as? String ?? "") ?? NSNull(), nil)
+            case "data.put":
+                guard let value = body["value"] else { throw BridgeError("Missing value") }
+                try storage.putData(body["key"] as? String ?? "", value)
+                replyHandler(true, nil)
             case "export.save":
                 let name = try storage.saveExport(name: body["name"] as? String ?? "export", base64: body["base64"] as? String ?? "")
                 replyHandler(name, nil)

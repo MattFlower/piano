@@ -135,6 +135,12 @@ Results from Module 1 shape Module 2.
 - Scheduler: FSRS via `ts-fsrs`. Grades are **computed from the performance**, so there is no self-grading.
 - Content: lessons in YAML with notation in **ABC** (compact, easy to write, easy to generate). MusicXML import comes later, for IMSLP or bought scores.
 
+**Lesson engine (milestone 4):** each exercise moves through stages, saved after every attempt.
+- *Learn:* the music is shown, with a tempo ladder at 70%, 85% and 100% of the target tempo. Three clean runs in a row at a step, at that tempo or faster (up to 10% slower still counts), move on. Faster runs count toward every step they are fast enough for, so a piece the player already knows climbs quickly.
+- *Recall:* the music is hidden. Three clean runs in a row from memory. Afterwards, a summary, with the marked music on request. "Back to Learn" shows the music again and restarts the count at full tempo.
+- *Perform:* the player starts it, the screen goes dark, and one clean run marks the exercise learned. A miss goes back to Recall. Playing from memory before starting is a warm-up and doesn't count.
+- Every attempt is recorded when it ends. The self-rating is asked first, and the progress display holds still until it is answered.
+
 **Performance analysis:**
 - Line up performed notes with the expected score, by pitch first and timing second.
 - Estimate tempo from the player's own playing. Steadiness is judged against **the player's own pulse**. Exercises locked to the click are judged against the click, after the tap test measures speaker delay.
@@ -148,9 +154,9 @@ Results from Module 1 shape Module 2.
 | 1 ✅ | **Recorder (web, Chrome on the Mac):** record takes, list them, show a piano roll, replay a take through the piano | Yes |
 | 2 ✅ | **iPad shell:** Swift app with the Web MIDI shim and file storage; the recorder from M1 runs on the iPad with the piano plugged in | Yes |
 | 3 ✅ | **Score + matching:** render an ABC exercise, play it, get feedback after the attempt | Yes |
-| 4 | **Lesson engine:** Learn/Recall/Perform modes, tempo ladder, correct ×3 gates; Unit 1–2 content | Yes |
-| 5 | **Scheduler + daily session builder** (FSRS) | — |
-| 6 | **Sight-reading generator, ear training through piano output, click + tap test** | Yes |
+| 4 | **Lesson engine:** Learn/Recall/Perform modes, tempo ladder, correct ×3 gates, saved progress; Unit 1–2 notated content | Yes |
+| 5 | **Scheduler + daily session builder** (FSRS), including the retention check on a later day | — |
+| 6 | **Sight-reading generator, ear training through piano output, click + tap test;** the Unit 1 find-the-key drill (note names, then eyes closed) and echo patterns | Yes |
 | 7 | Units 3–4 content; Module 1 checkpoint | Yes |
 
 The shell comes early (M2) so iPad problems show up before there is much to port.

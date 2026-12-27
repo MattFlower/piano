@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { PianoConnection } from './lib/midi/connection.svelte';
+  import { progress } from './lib/lesson/progress.svelte';
   import { isNativeApp } from './lib/native';
   import PracticeView from './lib/PracticeView.svelte';
   import { Recorder } from './lib/recorder.svelte';
@@ -12,6 +13,7 @@
   let view = $state<'practice' | 'recordings'>('practice');
 
   onMount(() => {
+    void progress.load();
     // Connect straight away in the iPad app, or if MIDI permission was granted before.
     if (isNativeApp) void conn.connect();
     else

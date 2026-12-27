@@ -1,6 +1,6 @@
-import { openDB, type IDBPDatabase } from 'idb';
 import type { Take } from '../midi/types';
 import { native } from '../native';
+import { browserDb } from './db';
 
 /** Where takes live: IndexedDB in the browser, JSON files inside the iPad app. */
 export interface TakeStore {
@@ -10,17 +10,7 @@ export interface TakeStore {
 }
 
 export class IndexedDbTakeStore implements TakeStore {
-  private db: Promise<IDBPDatabase>;
-
-  constructor(name = 'piano-coach') {
-    this.db = openDB(name, 1, {
-      upgrade(db) {
-        db.createObjectStore('takes', { keyPath: 'id' }).createIndex('startedAt', 'startedAt');
-      },
-    });
-    // Ask the browser not to evict our data under storage pressure.
-    navigator.storage?.persist?.().catch(() => {});
-  }
+  private db = browserDb();
 
   async list(): Promise<Take[]> {
     const all = (await (await this.db).getAllFromIndex('takes', 'startedAt')) as Take[];
