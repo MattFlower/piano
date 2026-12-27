@@ -1,5 +1,6 @@
 import { createDocStore, type DocStore } from '../storage/docs';
-import { newItem, recordAttempt, stepBack, type ItemProgress, type Mode, type Rating, type Result } from './engine';
+import { newItem, recordAttempt, recordReview, stepBack, type ItemProgress, type Mode, type Rating, type Result } from './engine';
+import { firstCard } from './scheduler';
 
 interface ProgressDoc {
   version: 1;
@@ -21,7 +22,13 @@ export class Progress {
   async load(): Promise<void> {
     try {
       const doc = await this.store.get<ProgressDoc>(KEY);
-      if (doc?.version === 1) this.items = doc.items;
+      if (doc?.version === 1) {
+        // Exercises learned before retention checks existed get a card, due the day after they were learned.
+        for (const item of Object.values(doc.items)) {
+          if (item.stage === 'learned' && !item.card) item.card = firstCard(item.learnedAt ?? Date.now());
+        }
+        this.items = doc.items;
+      }
     } finally {
       this.loaded = true;
     }
@@ -34,6 +41,14 @@ export class Progress {
 
   record(id: string, target: number, mode: Mode, result: Result) {
     const out = recordAttempt($state.snapshot(this.item(id, target)) as ItemProgress, target, mode, result, Date.now());
+    this.items[id] = out.item;
+    this.save();
+    return out;
+  }
+
+  /** The graded first try at a scheduled retention check. */
+  review(id: string, target: number, result: Result) {
+    const out = recordReview($state.snapshot(this.item(id, target)) as ItemProgress, target, result, Date.now());
     this.items[id] = out.item;
     this.save();
     return out;

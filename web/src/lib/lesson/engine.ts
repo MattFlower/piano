@@ -5,12 +5,16 @@
  *            three clean runs in a row at each step (Duke, Simmons & Cash 2009)
  *   Recall   music hidden, three clean runs in a row from memory
  *   Perform  screen dark, one clean run: the skill test
- *   Learned  (a check on a later day comes with the scheduler, milestone 5)
+ *   Learned  then retention checks on later days, scheduled by FSRS
+ *            (scheduler.ts). The first try at a check is graded; one that
+ *            slips sends the exercise back to Recall.
  *
  * A run counts when it is clean and not much slower than the step's tempo.
  * Faster is fine, so a run can count toward several steps at once and a player
  * who already plays it well climbs quickly. Plain functions on plain data.
  */
+
+import { dayKey, firstCard, gradeFor, isDue, nextDayStart, reviewCard, type Grade, type StoredCard } from './scheduler';
 
 export type Stage = 'learn' | 'recall' | 'perform' | 'learned';
 export type Mode = 'learn' | 'recall' | 'perform';
@@ -31,6 +35,8 @@ export interface AttemptRecord {
   rating: Rating | null;
   /** The metronome kept going while it was played (allowed in Learn). */
   metronome?: boolean;
+  /** Set on the graded first try at a retention check. */
+  grade?: Grade;
 }
 
 export interface ItemProgress {
@@ -42,6 +48,10 @@ export interface ItemProgress {
   /** Clean runs in a row from memory. */
   recallStreak: number;
   learnedAt: number | null;
+  /** First clean retention check on a later day than it was learned; cleared if it slips. */
+  retainedAt?: number | null;
+  /** When the next retention check is due, once learned. */
+  card?: StoredCard | null;
   /** Most recent last. */
   attempts: AttemptRecord[];
 }
@@ -51,7 +61,9 @@ export type Advance =
   | { kind: 'recall' }
   | { kind: 'perform' }
   | { kind: 'learned' }
-  | { kind: 'back-to-recall' };
+  | { kind: 'back-to-recall' }
+  /** A graded retention check. */
+  | { kind: 'reviewed'; grade: Grade; due: number; retained: boolean; lapsed: boolean };
 
 export const LADDER = [0.7, 0.85, 1];
 export const GOAL = 3;
@@ -93,6 +105,7 @@ export interface Result {
   tempoBpm: number | null;
   correct: number;
   total: number;
+  unevenness?: number | null;
   metronome?: boolean;
 }
 
@@ -137,6 +150,8 @@ export function recordAttempt(
     if (counted) {
       item.stage = 'learned';
       item.learnedAt = now;
+      // Relearned after a slip: keep the card's history, but the next check is still a later day.
+      item.card = prev.card ? { ...prev.card, due: Math.max(prev.card.due, nextDayStart(now)) } : firstCard(now);
       advance = { kind: 'learned' };
     } else {
       item.stage = 'recall';
@@ -158,4 +173,45 @@ export function stepBack(prev: ItemProgress, target: number, to: 'learn' | 'reca
   const steps = ladder(target);
   if (to === 'learn') return { ...prev, stage: 'learn', rung: steps.length - 1, streaks: steps.map(() => 0), recallStreak: 0 };
   return { ...prev, stage: 'recall', recallStreak: 0 };
+}
+
+/**
+ * The first try at a scheduled retention check: played from memory, graded from the
+ * performance, and the card rescheduled. A slip (Again) sends the exercise back to
+ * Recall to be relearned. A clean check on a later day than it was learned marks it
+ * retained.
+ */
+export function recordReview(prev: ItemProgress, target: number, result: Result, now: number): { item: ItemProgress; grade: Grade; advance: Advance } {
+  const grade = gradeFor(result, target);
+  const card = reviewCard(prev.card ?? firstCard(prev.learnedAt ?? now), grade, now);
+  const item: ItemProgress = { ...prev, streaks: [...prev.streaks], card };
+  const lapsed = grade === 'again';
+  let retained = false;
+  if (lapsed) {
+    item.stage = 'recall';
+    item.recallStreak = 0;
+    item.retainedAt = null;
+  } else if ((grade === 'good' || grade === 'easy') && !prev.retainedAt && prev.learnedAt !== null && dayKey(now) !== dayKey(prev.learnedAt)) {
+    item.retainedAt = now;
+    retained = true;
+  }
+  const record: AttemptRecord = {
+    at: now,
+    mode: 'recall',
+    bpm: target,
+    tempoBpm: result.tempoBpm,
+    clean: result.clean,
+    counted: false,
+    correct: result.correct,
+    total: result.total,
+    rating: null,
+    grade,
+  };
+  item.attempts = [...prev.attempts, record].slice(-MAX_ATTEMPTS);
+  return { item, grade, advance: { kind: 'reviewed', grade, due: card.due, retained, lapsed } };
+}
+
+/** Learned and due for a retention check today. */
+export function isDueForReview(item: ItemProgress, now: number): boolean {
+  return item.stage === 'learned' && !!item.card && isDue(item.card, now);
 }

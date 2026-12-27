@@ -6,11 +6,12 @@
   import PracticeView from './lib/PracticeView.svelte';
   import { Recorder } from './lib/recorder.svelte';
   import RecordingsView from './lib/RecordingsView.svelte';
+  import TodayView from './lib/TodayView.svelte';
   import { createTakeStore } from './lib/storage/takes';
 
   const conn = new PianoConnection();
   const recorder = new Recorder(conn, createTakeStore());
-  let view = $state<'practice' | 'recordings'>('practice');
+  let view = $state<'today' | 'practice' | 'recordings'>('today');
 
   onMount(() => {
     void progress.load();
@@ -50,6 +51,7 @@
 <header>
   <h1>Piano Coach</h1>
   <nav>
+    <button class={{ active: view === 'today' }} onclick={() => (view = 'today')}>Today</button>
     <button class={{ active: view === 'practice' }} onclick={() => (view = 'practice')}>Practice</button>
     <button class={{ active: view === 'recordings' }} onclick={() => (view = 'recordings')}>
       Recordings{#if recorder.recording}<span class="rec-dot" title="Recording"></span>{/if}
@@ -64,7 +66,9 @@
 </header>
 
 <main>
-  {#if view === 'practice'}
+  {#if view === 'today'}
+    <TodayView {conn} />
+  {:else if view === 'practice'}
     <PracticeView {conn} />
   {:else}
     <RecordingsView {conn} {recorder} />

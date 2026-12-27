@@ -141,6 +141,15 @@ Results from Module 1 shape Module 2.
 - *Perform:* the player starts it, the screen goes dark, and one clean run marks the exercise learned. A miss goes back to Recall. Playing from memory before starting is a warm-up and doesn't count.
 - Every attempt is recorded when it ends. The self-rating is asked first, and the progress display holds still until it is answered.
 
+**Scheduler and daily session (milestone 5):**
+- An exercise gets an FSRS card (ts-fsrs) when it is learned. Its first retention check is due the next day, whatever FSRS would choose: the day it was learned was massed practice, and what matters is whether it holds after sleep.
+- Practice days run from 4 am to 4 am, so a late-night session and the next morning count as different days.
+- Only the **first try** at a check is graded, from the performance: more than one note in ten wrong or missed is *Again*; right notes but not clean, or under 90% of the target tempo, is *Hard*; clean is *Good*; clean, at tempo and very steady is *Easy*. The self-rating stays as a calibration exercise, not a grade.
+- *Again* sends the exercise back to Recall, to relearn through Recall and Perform; the card keeps its history. A Good or Easy check on a later day than it was learned marks it **Retained**.
+- No same-day learning steps (`enable_short_term: false`), no fuzz, at most 180 days between checks.
+- **Today** is the start screen. It is built once per practice day and saved: due checks first (the most overdue if more than 8 are due, then shuffled, the same way all day), then exercises waiting for their performance, then new material: up to two exercises in progress, or the next new one if none are. A check that slips adds relearning to today's new material. The result of a step stays hidden until the player has rated the attempt.
+- Playing a learned exercise in the Practice tab is extra practice and isn't graded.
+
 **Performance analysis:**
 - Line up performed notes with the expected score, by pitch first and timing second.
 - Estimate tempo from the player's own playing. Steadiness is judged against **the player's own pulse**. Exercises locked to the click are judged against the click, after the tap test measures speaker delay.
@@ -161,7 +170,7 @@ Results from Module 1 shape Module 2.
 | 2 ✅ | **iPad shell:** Swift app with the Web MIDI shim and file storage; the recorder from M1 runs on the iPad with the piano plugged in | Yes |
 | 3 ✅ | **Score + matching:** render an ABC exercise, play it, get feedback after the attempt | Yes |
 | 4 ✅ | **Lesson engine:** Learn/Recall/Perform modes, tempo ladder, correct ×3 gates, saved progress; Unit 1–2 notated content | Yes |
-| 5 | **Scheduler + daily session builder** (FSRS), including the retention check on a later day | — |
+| 5 ✅ | **Scheduler + daily session builder** (FSRS), including the retention check on a later day | — |
 | 6 | **Sight-reading generator, ear training through piano output, click + tap test;** the Unit 1 find-the-key drill (note names, then eyes closed) and echo patterns | Yes |
 | 7 | Units 3–4 content; Module 1 checkpoint | Yes |
 
