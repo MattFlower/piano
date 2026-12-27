@@ -1,17 +1,26 @@
-let ctx: AudioContext | null = null;
+let previous: AudioContext | null = null;
 
 /**
  * Play a count-in: `beats` clicks at `bpm`, the first one accented.
  * Resolves when the beat after the last click arrives, which is when the player should start.
  * Aborting silences the clicks still to come and resolves at once.
+ *
+ * Call it straight from a tap, before any await, so the browser lets the sound start.
  */
 export async function countIn(bpm: number, beats: number, signal?: AbortSignal): Promise<void> {
-  ctx ??= new AudioContext();
-  if (ctx.state !== 'running') await ctx.resume();
+  // A fresh context each time: on the iPad a context that lived through an audio
+  // interruption (another app, the screen locking) can stay silent while reporting
+  // that it is running.
+  void previous?.close().catch(() => {});
+  const ctx = (previous = new AudioContext());
+  if (ctx.state !== 'running') {
+    // resume() can hang on iOS when audio isn't allowed; go on without sound after a moment.
+    await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 500))]);
+  }
   if (signal?.aborted) return;
   const beat = 60 / bpm;
   const start = ctx.currentTime + 0.1;
-  const clicks = Array.from({ length: beats }, (_, i) => click(ctx!, start + i * beat, i === 0));
+  const clicks = Array.from({ length: beats }, (_, i) => click(ctx, start + i * beat, i === 0));
   const waitMs = (start + beats * beat - ctx.currentTime) * 1000;
   await new Promise<void>((resolve) => {
     const done = () => {

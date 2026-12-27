@@ -1,7 +1,16 @@
+import AVFoundation
 import SwiftUI
 
 @main
 struct PianoCoachApp: App {
+    init() {
+        // The count-in click is the app's only sound. Use the playback category so the
+        // iPad's Silent mode doesn't mute it, mixed with any music already playing.
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, options: [.mixWithOthers])
+        try? session.setActive(true)
+    }
+
     var body: some Scene {
         WindowGroup {
             WebAppView()
