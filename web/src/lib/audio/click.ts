@@ -3,11 +3,17 @@ let previous: AudioContext | null = null;
 /**
  * Play a count-in: `beats` clicks at `bpm`, the first one accented.
  * Resolves when the beat after the last click arrives, which is when the player should start.
- * Aborting silences the clicks still to come and resolves at once.
+ * With `keepGoing`, the clicks carry on as a metronome (accenting every `beatsPerBar`th)
+ * until aborted. Aborting silences the clicks still to come and resolves at once.
  *
  * Call it straight from a tap, before any await, so the browser lets the sound start.
  */
-export async function countIn(bpm: number, beats: number, signal?: AbortSignal): Promise<void> {
+export async function countIn(
+  bpm: number,
+  beats: number,
+  signal?: AbortSignal,
+  { keepGoing = false, beatsPerBar = beats }: { keepGoing?: boolean; beatsPerBar?: number } = {},
+): Promise<void> {
   // A fresh context each time: on the iPad a context that lived through an audio
   // interruption (another app, the screen locking) can stay silent while reporting
   // that it is running.
@@ -20,26 +26,43 @@ export async function countIn(bpm: number, beats: number, signal?: AbortSignal):
   if (signal?.aborted) return;
   const beat = 60 / bpm;
   const start = ctx.currentTime + 0.1;
-  const clicks = Array.from({ length: beats }, (_, i) => click(ctx, start + i * beat, i === 0));
+
+  // Schedule clicks a little ahead of time, so they stay exact however busy the page is.
+  let scheduled: { osc: OscillatorNode; at: number }[] = [];
+  let n = 0;
+  const schedule = () => {
+    while ((keepGoing || n < beats) && start + n * beat < ctx.currentTime + 0.3) {
+      const at = start + n * beat;
+      const accent = n < beats ? n === 0 : (n - beats) % beatsPerBar === 0;
+      scheduled.push({ osc: click(ctx, at, accent), at });
+      n++;
+    }
+    scheduled = scheduled.filter((c) => c.at > ctx.currentTime - 0.2);
+  };
+  schedule();
+  const ticker = setInterval(schedule, 50);
+  const stopAll = () => {
+    clearInterval(ticker);
+    for (const { osc } of scheduled) {
+      try {
+        osc.stop();
+      } catch {
+        // already finished
+      }
+    }
+  };
+  signal?.addEventListener('abort', stopAll, { once: true });
+  if (!keepGoing) setTimeout(() => clearInterval(ticker), (beats * beat + 0.5) * 1000);
+
   const waitMs = (start + beats * beat - ctx.currentTime) * 1000;
   await new Promise<void>((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', silence);
-      resolve();
-    };
-    const silence = () => {
-      for (const osc of clicks) {
-        try {
-          osc.stop();
-        } catch {
-          // already finished
-        }
-      }
-      done();
-    };
     const timer = setTimeout(done, Math.max(0, waitMs));
-    signal?.addEventListener('abort', silence, { once: true });
+    signal?.addEventListener('abort', done, { once: true });
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
   });
 }
 

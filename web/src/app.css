@@ -9,6 +9,9 @@
   --ok: #3c8a4f;
   --warn: #c98a1b;
   --bad: #c62828;
+  --early: #2f6fbf;
+  --late: #c98a1b;
+  --short: #8250c4;
   --roll-black: #f3efe7;
   --serif: 'Iowan Old Style', 'Palatino', Georgia, serif;
   color-scheme: light dark;
@@ -26,6 +29,9 @@
     --ok: #6cbf7f;
     --warn: #e2a947;
     --bad: #f0524f;
+    --early: #6ea8ec;
+    --late: #e2a947;
+    --short: #b18be6;
     --roll-black: #1f1d1a;
   }
 }

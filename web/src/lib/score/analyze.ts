@@ -5,7 +5,18 @@ import type { ExpectedNote, Score } from './score';
 export type Timing = 'ok' | 'early' | 'late';
 
 export type Outcome =
-  | { kind: 'correct'; expected: ExpectedNote; played: Note; offsetMs: number; timing: Timing; short: boolean }
+  | {
+      kind: 'correct';
+      expected: ExpectedNote;
+      played: Note;
+      /** Distance from the player's own steady pulse; negative is early. */
+      offsetMs: number;
+      offsetBeats: number;
+      timing: Timing;
+      /** How long the note sounded, in the player's beats (pedal included). */
+      heldBeats: number;
+      short: boolean;
+    }
   | { kind: 'wrong'; expected: ExpectedNote; played: Note }
   | { kind: 'missed'; expected: ExpectedNote }
   | { kind: 'extra'; played: Note };
@@ -15,6 +26,19 @@ export interface Hesitation {
   before: ExpectedNote;
   /** Extra time taken, in beats. */
   extraBeats: number;
+}
+
+/** The player sped up or slowed down: their tempo over the first and the second half. */
+export interface Drift {
+  startBpm: number;
+  endBpm: number;
+}
+
+/** The player's own beat, to place what they played against the written beats. */
+export interface Grid {
+  beatMs: number;
+  /** A time in the take, in written beats, with pauses taken out. */
+  toBeat(ms: number): number;
 }
 
 export interface Analysis {
@@ -31,6 +55,8 @@ export interface Analysis {
   /** Typical distance from a steady pulse, as a fraction of a beat (0.05 = 5%). */
   unevenness: number | null;
   hesitations: Hesitation[];
+  drift: Drift | null;
+  grid: Grid | null;
   /** Right notes, nothing extra, no hesitations, every note in time and held long enough. */
   clean: boolean;
   /** One thing to work on, phrased around the sound. */
@@ -43,7 +69,9 @@ const CHORD_WINDOW_MS = 40;
 /** Notes written this long or longer (in beats) are checked for being held. */
 const HELD_BEATS = 2;
 /** A held note is cut short when it sounds for less than this share of its written length. */
-const HELD_SHARE = 0.5;
+const HELD_SHARE = 0.7;
+/** Tempo change between the first and second half that counts as speeding up or slowing down. */
+const DRIFT = 0.1;
 
 /** A note is early or late when it is further than this from the player's own steady pulse. */
 function timingTolerance(beatMs: number): number {
@@ -66,6 +94,8 @@ export function analyze(score: Score, playedNotes: Note[]): Analysis {
   const points = [...firstOfChord.values()].sort((a, b) => a.expected.beat - b.expected.beat);
   let tempoBpm: number | null = null;
   let unevenness: number | null = null;
+  let drift: Drift | null = null;
+  let grid: Grid | null = null;
   const hesitations: Hesitation[] = [];
 
   // The player's beat: the median of their consecutive note-to-note spacings, scaled
@@ -79,6 +109,8 @@ export function analyze(score: Score, playedNotes: Note[]): Analysis {
     // it later; take that shift out before judging the timing of later notes.
     const shiftAt = new Map<number, number>([[points[0].expected.beat, 0]]);
     let shift = 0;
+    // Steady spacings (no pause), per written beat, with where in the piece they fall.
+    const spacings: { beat: number; ms: number }[] = [];
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1];
       const b = points[i];
@@ -87,8 +119,20 @@ export function analyze(score: Score, playedNotes: Note[]): Analysis {
       if (actualMs - writtenMs > Math.max(250, 0.6 * beatMs) && actualMs > 1.6 * writtenMs) {
         shift += actualMs - writtenMs;
         hesitations.push({ before: b.expected, extraBeats: Math.round(((actualMs - writtenMs) / beatMs) * 10) / 10 });
+      } else {
+        spacings.push({ beat: b.expected.beat, ms: actualMs / (b.expected.beat - a.expected.beat) });
       }
       shiftAt.set(b.expected.beat, shift);
+    }
+
+    // Speeding up or slowing down: compare the beat over the first and second half.
+    const middle = (points[0].expected.beat + points[points.length - 1].expected.beat) / 2;
+    const firstHalf = spacings.filter((x) => x.beat <= middle).map((x) => x.ms);
+    const secondHalf = spacings.filter((x) => x.beat > middle).map((x) => x.ms);
+    if (firstHalf.length >= 3 && secondHalf.length >= 3) {
+      const startBpm = Math.round(60000 / median(firstHalf));
+      const endBpm = Math.round(60000 / median(secondHalf));
+      if (Math.abs(endBpm / startBpm - 1) >= DRIFT) drift = { startBpm, endBpm };
     }
 
     const adjusted = (o: Paired) => o.played.start - (shiftAt.get(o.expected.beat) ?? 0);
@@ -99,8 +143,21 @@ export function analyze(score: Score, playedNotes: Note[]): Analysis {
     for (const o of outcomes) {
       if (o.kind !== 'correct') continue;
       o.offsetMs = Math.round(residual(o));
+      o.offsetBeats = o.offsetMs / beatMs;
       o.timing = o.offsetMs < -tol ? 'early' : o.offsetMs > tol ? 'late' : 'ok';
     }
+
+    // Any moment of the take on the written beats: the pause before it is taken out,
+    // as it is for judging the notes.
+    const byTime = [...points].sort((a, b) => a.played.start - b.played.start);
+    grid = {
+      beatMs,
+      toBeat(ms) {
+        let s = 0;
+        for (const p of byTime) if (p.played.start <= ms + CHORD_WINDOW_MS) s = shiftAt.get(p.expected.beat) ?? 0;
+        return (ms - s - intercept) / beatMs;
+      },
+    };
     unevenness = Math.round(median(points.map((p) => Math.abs(residual(p)) / beatMs)) * 1000) / 1000;
   }
 
@@ -108,9 +165,9 @@ export function analyze(score: Score, playedNotes: Note[]): Analysis {
   // (Played notes arrive with the sustain pedal already applied to their ends.)
   const lengthBeatMs = beatMs > 0 ? beatMs : 60000 / score.bpm;
   for (const o of outcomes) {
-    if (o.kind === 'correct' && o.expected.beats >= HELD_BEATS) {
-      o.short = o.played.end - o.played.start < HELD_SHARE * o.expected.beats * lengthBeatMs;
-    }
+    if (o.kind !== 'correct') continue;
+    o.heldBeats = (o.played.end - o.played.start) / lengthBeatMs;
+    if (o.expected.beats >= HELD_BEATS) o.short = o.heldBeats < HELD_SHARE * o.expected.beats;
   }
 
   const count = (k: Outcome['kind']) => outcomes.filter((o) => o.kind === k).length;
@@ -128,6 +185,8 @@ export function analyze(score: Score, playedNotes: Note[]): Analysis {
     tempoBpm,
     unevenness,
     hesitations,
+    drift,
+    grid,
     clean: false,
     tip: '',
   };
@@ -218,7 +277,7 @@ function matchChord(written: ExpectedNote[], played: Note[]): Outcome[] {
   const out: Outcome[] = [];
   for (const e of written) {
     const k = unused.findIndex((p) => p.pitch === e.pitch);
-    if (k >= 0) out.push({ kind: 'correct', expected: e, played: unused.splice(k, 1)[0], offsetMs: 0, timing: 'ok', short: false });
+    if (k >= 0) out.push({ kind: 'correct', expected: e, played: unused.splice(k, 1)[0], offsetMs: 0, offsetBeats: 0, timing: 'ok', heldBeats: 0, short: false });
     else left.push(e);
   }
   // The leftovers pair up low to high as wrong notes; any remainder is missed or extra.
@@ -291,7 +350,7 @@ function alignWith(expected: ExpectedNote[], played: Note[], beatOf: number[] | 
     if (i > 0 && j > 0 && cost[i][j] === cost[i - 1][j - 1] + sub(i - 1, j - 1)) {
       const e = expected[i - 1];
       const p = played[j - 1];
-      out.push(e.pitch === p.pitch ? { kind: 'correct', expected: e, played: p, offsetMs: 0, timing: 'ok', short: false } : { kind: 'wrong', expected: e, played: p });
+      out.push(e.pitch === p.pitch ? { kind: 'correct', expected: e, played: p, offsetMs: 0, offsetBeats: 0, timing: 'ok', heldBeats: 0, short: false } : { kind: 'wrong', expected: e, played: p });
       i--;
       j--;
     } else if (i > 0 && cost[i][j] === cost[i - 1][j] + GAP) {
@@ -313,6 +372,48 @@ function median(xs: number[]): number {
 }
 
 type TipInput = Omit<Analysis, 'tip'>;
+type Correct = Extract<Outcome, { kind: 'correct' }>;
+
+/** "bar 2, beat 3" (or "beat 2½" between beats). */
+export function wherePlayed(n: ExpectedNote, score: Score): string {
+  const inBar = n.beat - (n.bar - 1) * score.beatsPerBar;
+  return `bar ${n.bar}, beat ${fraction(inBar + 1)}`;
+}
+
+/** "about half a beat early" from an offset in beats. */
+export function offsetText(offsetBeats: number): string {
+  return `about ${beatsText(Math.abs(offsetBeats))} ${offsetBeats < 0 ? 'early' : 'late'}`;
+}
+
+/** A length in beats, to the nearest quarter beat, in words: "half a beat", "1½ beats". */
+export function beatsText(beats: number): string {
+  const q = Math.max(1, Math.round(beats * 4));
+  if (q === 1) return 'a quarter of a beat';
+  if (q === 2) return 'half a beat';
+  if (q === 3) return 'three quarters of a beat';
+  if (q === 4) return 'a whole beat';
+  return `${fraction(q / 4)} beats`;
+}
+
+function fraction(x: number): string {
+  const whole = Math.floor(x + 1e-6);
+  const part = ['', '¼', '½', '¾'][Math.round((x - whole) * 4) % 4];
+  return `${whole || (part ? '' : '0')}${part}`;
+}
+
+/** The written note just before this one in the same hand. */
+function noteBefore(n: ExpectedNote, score: Score): ExpectedNote | undefined {
+  let best: ExpectedNote | undefined;
+  for (const m of score.notes) if (m.staff === n.staff && m.beat < n.beat - 1e-6 && (!best || m.beat > best.beat)) best = m;
+  return best;
+}
+
+/** "half note", "dotted half note": the note's written value. */
+function noteValue(n: ExpectedNote, score: Score): string {
+  const whole = Math.round(n.beats * score.beatUnit * 1000) / 1000;
+  const names: Record<number, string> = { 1: 'whole note', 0.75: 'dotted half note', 0.5: 'half note', 0.375: 'dotted quarter note', 0.25: 'quarter note', 0.125: 'eighth note' };
+  return names[whole] ?? `${fraction(n.beats)}-beat note`;
+}
 
 /** Where a pause happened: "the move from bar 1 into bar 2" when it fell on a barline, otherwise "bar 2". */
 export function pauseWhere(h: Hesitation, score: Score): string {
@@ -341,19 +442,39 @@ export function chooseTip(a: TipInput, score: Score): string {
   if (a.hesitations.length) {
     return `There was a pause in ${pauseWhere(a.hesitations[0], score)}. Practice just that spot slowly, so the notes flow without stopping.`;
   }
-  const offBeat = a.outcomes.filter((o) => o.kind === 'correct' && o.timing !== 'ok');
-  if (offBeat.length) {
-    const early = offBeat.filter((o) => o.kind === 'correct' && o.timing === 'early').length;
-    const bar = (offBeat[0] as Extract<Outcome, { kind: 'correct' }>).expected.bar;
-    return early >= offBeat.length / 2
-      ? `Some notes came early (rushing), starting in bar ${bar}. Count aloud and let each note take its full time.`
-      : `Some notes came late, starting in bar ${bar}. Count aloud and keep the beat going even when the next note is tricky.`;
+  if (a.drift) {
+    const { startBpm, endBpm } = a.drift;
+    return `You ${endBpm > startBpm ? 'sped up' : 'slowed down'}: about ♩ = ${startBpm} at the start and ♩ = ${endBpm} by the end. Keep the beat the same all the way through: count steadily from the first note to the last.`;
   }
-  const short = a.outcomes.find((o): o is Extract<Outcome, { kind: 'correct' }> => o.kind === 'correct' && o.short);
+  const offBeat = a.outcomes.filter((o): o is Correct => o.kind === 'correct' && o.timing !== 'ok');
+  if (offBeat.length) {
+    const early = offBeat.filter((o) => o.timing === 'early').length;
+    const late = offBeat.length - early;
+    const counts =
+      early && late
+        ? `${early} note${early > 1 ? 's' : ''} came early and ${late} late.`
+        : early
+          ? `${early} note${early > 1 ? 's' : ''} came early (rushing).`
+          : `${late} note${late > 1 ? 's' : ''} came late.`;
+    const worst = offBeat.reduce((w, o) => (Math.abs(o.offsetBeats) > Math.abs(w.offsetBeats) ? o : w));
+    const before = noteBefore(worst.expected, score);
+    let advice: string;
+    if (worst.timing === 'early' && before && before.beats > 1) {
+      const value = noteValue(before, score);
+      advice = `It came straight after the ${value}: give the ${value} all ${beatsText(before.beats)} before you move on.`;
+    } else if (worst.timing === 'early') {
+      advice = 'Count aloud and wait for each beat before you play.';
+    } else {
+      advice = 'Keep counting through, and find the next key while the note before it is still sounding.';
+    }
+    const which = offBeat.length > 1 ? 'The biggest: the' : 'The';
+    return `${counts} ${which} ${noteName(worst.expected.pitch)} in ${wherePlayed(worst.expected, score)} was ${offsetText(worst.offsetBeats)}. ${advice}`;
+  }
+  const short = a.outcomes.find((o): o is Correct => o.kind === 'correct' && o.short);
   if (short) {
     const beats = short.expected.beats;
     const last = short.expected.id === a.total - 1;
-    return `Bar ${short.expected.bar}: the ${noteName(short.expected.pitch)} was cut short. Hold it for all ${beats} beats${last ? ' and let it ring to the end' : ', until the next note'}.`;
+    return `Bar ${short.expected.bar}: the ${noteName(short.expected.pitch)} was cut short: you held it about ${beatsText(short.heldBeats)} instead of ${beats} beats. Hold it for all ${beats} beats${last ? ' and let it ring to the end' : ', until the next note'}.`;
   }
   if (a.extra > 0) return 'All the right notes, plus a few extra. Slow down a little so every note is deliberate.';
   if (a.tempoBpm && a.tempoBpm < score.bpm * 0.8) return `Clean! You played at ${a.tempoBpm} bpm. When it feels easy, nudge it toward ${score.bpm}.`;

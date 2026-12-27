@@ -29,6 +29,8 @@ export interface AttemptRecord {
   correct: number;
   total: number;
   rating: Rating | null;
+  /** The metronome kept going while it was played (allowed in Learn). */
+  metronome?: boolean;
 }
 
 export interface ItemProgress {
@@ -91,6 +93,7 @@ export interface Result {
   tempoBpm: number | null;
   correct: number;
   total: number;
+  metronome?: boolean;
 }
 
 /**
@@ -142,7 +145,7 @@ export function recordAttempt(
     }
   }
 
-  const record: AttemptRecord = { at: now, mode, bpm, tempoBpm: result.tempoBpm, clean: result.clean, counted, correct: result.correct, total: result.total, rating: null };
+  const record: AttemptRecord = { at: now, mode, bpm, tempoBpm: result.tempoBpm, clean: result.clean, counted, correct: result.correct, total: result.total, rating: null, ...(result.metronome ? { metronome: true } : {}) };
   item.attempts = [...prev.attempts, record].slice(-MAX_ATTEMPTS);
   return { item, counted, advance };
 }

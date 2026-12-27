@@ -31,18 +31,21 @@
     untrack(() => onscore?.(s));
   });
 
+  const CLASSES = ['pc-ok', 'pc-early', 'pc-late', 'pc-short', 'pc-missed', 'pc-wrong'];
   /** Worst outcome wins for a chord drawn as one element. */
-  const rank: Record<string, number> = { 'pc-ok': 0, 'pc-timing': 1, 'pc-missed': 2, 'pc-wrong': 3 };
+  const rank: Record<string, number> = { 'pc-ok': 0, 'pc-short': 1, 'pc-early': 2, 'pc-late': 2, 'pc-missed': 3, 'pc-wrong': 4 };
   function cls(o: Outcome | undefined): string {
     if (!o || o.kind === 'extra') return 'pc-missed';
-    if (o.kind === 'correct') return o.timing === 'ok' && !o.short ? 'pc-ok' : 'pc-timing';
+    if (o.kind === 'correct') return o.timing === 'early' ? 'pc-early' : o.timing === 'late' ? 'pc-late' : o.short ? 'pc-short' : 'pc-ok';
     return o.kind === 'wrong' ? 'pc-wrong' : 'pc-missed';
   }
+  const ARROW = 'pc-arrow';
 
-  // Colour the noteheads after an attempt; clear them otherwise.
+  // Colour the noteheads after an attempt, with an arrow over early and late notes; clear them otherwise.
   $effect(() => {
     if (!score) return;
-    container.querySelectorAll('.pc-ok, .pc-timing, .pc-missed, .pc-wrong').forEach((el) => el.classList.remove('pc-ok', 'pc-timing', 'pc-missed', 'pc-wrong'));
+    container.querySelectorAll(CLASSES.map((c) => '.' + c).join(',')).forEach((el) => el.classList.remove(...CLASSES));
+    container.querySelectorAll('.' + ARROW).forEach((el) => el.remove());
     if (!analysis) return;
     const byElement = new Map<unknown, string>();
     for (const n of score.notes) {
@@ -50,9 +53,22 @@
       const prev = byElement.get(n.element);
       if (!prev || rank[c] > rank[prev]) byElement.set(n.element, c);
     }
+    const svg = container.querySelector('svg');
     for (const [element, c] of byElement) {
-      const sets = (element as { abselem?: { elemset?: Element[] } }).abselem?.elemset ?? [];
+      const sets = (element as { abselem?: { elemset?: SVGGraphicsElement[] } }).abselem?.elemset ?? [];
       for (const g of sets) g.classList.add(c);
+      if (svg && sets[0] && (c === 'pc-early' || c === 'pc-late')) {
+        // ◀ early (before the beat), ▶ late (after it), just above the note.
+        const box = sets[0].getBBox();
+        const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        arrow.textContent = c === 'pc-early' ? '◀' : '▶';
+        arrow.setAttribute('x', String(box.x + box.width / 2));
+        arrow.setAttribute('y', String(box.y - 4));
+        arrow.setAttribute('text-anchor', 'middle');
+        arrow.setAttribute('font-size', '11');
+        arrow.classList.add(ARROW, c);
+        svg.appendChild(arrow);
+      }
     }
   });
 </script>
@@ -67,9 +83,17 @@
     fill: var(--ok);
     color: var(--ok);
   }
-  .score :global(.pc-timing) {
-    fill: var(--warn);
-    color: var(--warn);
+  .score :global(.pc-early) {
+    fill: var(--early);
+    color: var(--early);
+  }
+  .score :global(.pc-late) {
+    fill: var(--late);
+    color: var(--late);
+  }
+  .score :global(.pc-short) {
+    fill: var(--short);
+    color: var(--short);
   }
   .score :global(.pc-wrong) {
     fill: var(--bad);

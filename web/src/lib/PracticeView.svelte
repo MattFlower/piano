@@ -7,9 +7,10 @@
   import type { PianoConnection } from './midi/connection.svelte';
   import { eventsToNotes, noteName, parse, pedalSpans, withPedal } from './midi/messages';
   import { TakeSegmenter, type RawTake } from './midi/segmenter';
-  import { analyze, pauseWhere, type Analysis } from './score/analyze';
+  import { analyze, beatsText, offsetText, pauseWhere, wherePlayed, type Analysis } from './score/analyze';
   import type { Score } from './score/score';
   import ScoreView from './ui/ScoreView.svelte';
+  import TimingChart from './ui/TimingChart.svelte';
 
   let { conn }: { conn: PianoConnection } = $props();
 
@@ -33,6 +34,14 @@
   let performing = $state(false);
   /** For a learned exercise: review with the music shown, or from memory. */
   let reviewMode = $state<'learn' | 'recall'>('recall');
+  /** Keep clicking after the count-in. Only offered in Learn: Recall and Perform test the player's own beat. */
+  let metronome = $state(localStorage.getItem('practice.metronome') === '1');
+  /** The click is sounding now (count-in or metronome). */
+  let clicking = $state(false);
+  /** The metronome was going when the current take began. */
+  let takeWithMetronome = false;
+  /** Last time something happened, to stop a metronome nobody is playing along with. */
+  let lastActivity = 0;
 
   const exercise = $derived(exercises.find((e) => e.id === exerciseId) ?? exercises[0]);
   const target = $derived(targetBpm(exercise));
@@ -56,6 +65,7 @@
   const detailed = $derived(last?.mode === 'learn' || revealed);
   // The tempo changes with the ladder, so the music is drawn without a tempo mark.
   const music = $derived(exercise.abc.replace(/^Q:.*\n/m, ''));
+  const metronomeAllowed = $derived(mode === 'learn');
 
   // An attempt ends after a short silence once every written note has been played
   // (2½ beats at the asked tempo, at least 1.5 s). Before that, a pause to find the
@@ -111,7 +121,9 @@
     const a = analyze({ ...score, bpm: asked }, withPedal(eventsToNotes(raw.events, raw.durationMs), pedalSpans(raw.events, raw.durationMs)));
     before = $state.snapshot(stored) as ItemProgress;
     // Every attempt is recorded straight away, whether or not it gets rated.
-    const out = progress.record(exercise.id, target, m, { clean: a.clean, tempoBpm: a.tempoBpm, correct: a.correct, total: a.total });
+    const out = progress.record(exercise.id, target, m, { clean: a.clean, tempoBpm: a.tempoBpm, correct: a.correct, total: a.total, metronome: takeWithMetronome });
+    lastMetronome = takeWithMetronome;
+    stopCountIn(); // the attempt is over: let the feedback be quiet
     last = { mode: m, counted: out.counted, bpm: asked, advance: out.advance };
     analysis = a;
     rating = null;
@@ -133,9 +145,16 @@
   }
 
   let countInAbort: AbortController | null = null;
+  let lastMetronome = false;
   function stopCountIn() {
     countInAbort?.abort();
     countInAbort = null;
+    clicking = false;
+  }
+  function toggleMetronome() {
+    metronome = !metronome;
+    localStorage.setItem('practice.metronome', metronome ? '1' : '0');
+    if (!metronome && clicking && phase !== 'countin') stopCountIn();
   }
   async function startCountIn() {
     if (!score) return;
@@ -145,7 +164,12 @@
     phase = 'countin';
     analysis = null;
     previous = null;
-    await countIn(bpm, Math.round(score.beatsPerBar), abort.signal);
+    const beatsPerBar = Math.round(score.beatsPerBar);
+    const keepGoing = metronome && metronomeAllowed;
+    clicking = true;
+    lastActivity = performance.now();
+    await countIn(bpm, beatsPerBar, abort.signal, { keepGoing, beatsPerBar });
+    if (!keepGoing && !abort.signal.aborted) clicking = false;
     if (!abort.signal.aborted && phase === 'countin') phase = 'ready';
   }
 
@@ -168,9 +192,11 @@
   onMount(() => {
     const off = conn.onMessage((data, time) => {
       if (!segmenter) return;
+      lastActivity = performance.now();
       const m = parse(data);
       if (m.kind === 'noteOn' && phase !== 'listening') {
         if (phase === 'rate') finishRating(); // playing again skips the rating
+        takeWithMetronome = clicking && metronome && metronomeAllowed;
         previous = analysis;
         phase = 'listening';
         analysis = null;
@@ -178,7 +204,12 @@
       }
       segmenter.push(data, time);
     });
-    const timer = setInterval(() => segmenter?.tick(performance.now()), 100);
+    const timer = setInterval(() => {
+      const now = performance.now();
+      segmenter?.tick(now);
+      // A metronome left going with nobody playing stops after 20 seconds.
+      if (clicking && phase !== 'countin' && phase !== 'listening' && now - lastActivity > 20000) stopCountIn();
+    }, 100);
     return () => {
       off();
       clearInterval(timer);
@@ -227,13 +258,40 @@
     return '';
   });
 
+  /** "2 early · 1 late", or that every note was on the beat. */
+  const timingSummary = $derived.by(() => {
+    if (!analysis || analysis.tempoBpm === null) return '—';
+    const correct = analysis.outcomes.filter((o) => o.kind === 'correct');
+    const early = correct.filter((o) => o.timing === 'early').length;
+    const late = correct.filter((o) => o.timing === 'late').length;
+    const parts = [early && `${early} early`, late && `${late} late`].filter(Boolean);
+    const drift = analysis.drift ? (analysis.drift.endBpm > analysis.drift.startBpm ? 'sped up' : 'slowed down') : '';
+    return [parts.length ? parts.join(' · ') : 'on the beat', drift].filter(Boolean).join(', ');
+  });
+
+  /** After timing trouble in Learn without the metronome, point to it. */
+  const metronomeHint = $derived.by(() => {
+    if (!analysis || !last || last.mode !== 'learn' || lastMetronome) return '';
+    const offBeat = analysis.drift || analysis.outcomes.some((o) => o.kind === 'correct' && o.timing !== 'ok');
+    return offBeat ? 'Try the metronome: switch it on, then Count me in, and it keeps the beat going while you play.' : '';
+  });
+
   const mistakes = $derived.by(() => {
-    if (!analysis) return [];
+    if (!analysis || !score) return [];
     const list: string[] = [];
+    if (analysis.drift) {
+      const { startBpm, endBpm } = analysis.drift;
+      list.push(`${endBpm > startBpm ? 'Sped up' : 'Slowed down'}: about ♩ = ${startBpm} in the first half, ♩ = ${endBpm} in the second`);
+    }
     for (const o of analysis.outcomes) {
       if (o.kind === 'wrong') list.push(`Bar ${o.expected.bar}: ${noteName(o.played.pitch)} instead of ${noteName(o.expected.pitch)}`);
       else if (o.kind === 'missed') list.push(`Bar ${o.expected.bar}: missed ${noteName(o.expected.pitch)}`);
-      else if (o.kind === 'correct' && o.short) list.push(`Bar ${o.expected.bar}: ${noteName(o.expected.pitch)} cut short`);
+      else if (o.kind === 'correct') {
+        const where = wherePlayed(o.expected, score);
+        const at = `${where[0].toUpperCase()}${where.slice(1)}: ${noteName(o.expected.pitch)}`;
+        if (o.timing !== 'ok') list.push(`${at} ${offsetText(o.offsetBeats)}`);
+        if (o.short) list.push(`${at} cut short, held about ${beatsText(o.heldBeats)} of ${o.expected.beats}`);
+      }
     }
     for (const h of analysis.hesitations) list.push(`Pause in ${pauseWhere(h, score!)} (about ${h.extraBeats} extra beats)`);
     if (analysis.extra) list.push(`${analysis.extra} extra note${analysis.extra > 1 ? 's' : ''}`);
@@ -275,7 +333,14 @@
           <p class="meta">{score ? `${score.notes.length} notes · target ♩ = ${target}` : ''}</p>
         </div>
         <div class="actions">
-          <button class="quiet" onclick={startCountIn} disabled={phase === 'countin' || phase === 'listening'}>Count me in</button>
+          {#if metronomeAllowed}
+            <button class={['quiet', 'toggle', { active: metronome }]} aria-pressed={metronome} onclick={toggleMetronome}>Metronome {metronome ? 'on' : 'off'}</button>
+          {/if}
+          {#if clicking && phase !== 'countin'}
+            <button class="quiet" onclick={stopCountIn}>Stop metronome</button>
+          {:else}
+            <button class="quiet" onclick={startCountIn} disabled={phase === 'countin' || phase === 'listening'}>Count me in</button>
+          {/if}
         </div>
       </div>
 
@@ -293,10 +358,10 @@
         {#if item.stage === 'learn'}
           <p>
             <strong>Learn</strong> · step {item.rung + 1} of {steps.length} · ♩ = {tempoFor(item, target, 'learn')}. Three clean runs in a row at this tempo or a little faster
-            to move on.
+            to move on. The metronome is allowed here, and those runs count.
           </p>
         {:else if item.stage === 'recall'}
-          <p><strong>Recall</strong> · play it from memory. Three clean runs in a row to move on.</p>
+          <p><strong>Recall</strong> · play it from memory, with the count-in but no metronome: the beat comes from you now. Three clean runs in a row to move on.</p>
           <button class="quiet" onclick={() => stepBack('learn')} disabled={phase === 'listening'}>Back to Learn (show the music)</button>
         {:else if item.stage === 'perform'}
           <p><strong>Perform</strong> · one clean run with the screen dark. Warm up from memory first if you like: that doesn't count.</p>
@@ -343,6 +408,8 @@
               <button class="quiet" onclick={() => rate(r)}>{ratingLabel[r]}</button>
             {/each}
           </div>
+        {:else if clicking}
+          <p><strong>Metronome on.</strong> Start whenever you're ready.</p>
         {:else if phase === 'done'}
           <p>Play it again whenever you're ready.</p>
         {:else}
@@ -359,6 +426,7 @@
             <div><dt>Notes</dt><dd>{analysis.correct}/{analysis.total}</dd></div>
             <div><dt>Your tempo</dt><dd>{analysis.tempoBpm ?? '—'}{analysis.tempoBpm ? ` bpm (asked ${last?.bpm})` : ''}</dd></div>
             <div><dt>Pulse</dt><dd>{steadiness(analysis.unevenness)}</dd></div>
+            <div><dt>Timing</dt><dd>{timingSummary}</dd></div>
             <div><dt>Pauses</dt><dd>{analysis.hesitations.length}</dd></div>
           </dl>
           {#if detailed}
@@ -368,11 +436,14 @@
               </ul>
             {/if}
             <p class="legend">
-              <span class="key ok"></span>right <span class="key timing"></span>early, late or cut short <span class="key wrong"></span>wrong note <span class="key missed"></span>missed
+              <span class="key ok"></span>right <span class="key early"></span>early ◀ <span class="key late"></span>late ▶ <span class="key short"></span>cut short
+              <span class="key wrong"></span>wrong note <span class="key missed"></span>missed
             </p>
+            {#if score}<TimingChart {score} {analysis} />{/if}
           {:else}
             <button class="quiet" onclick={() => (revealed = true)}>Show where, on the music</button>
           {/if}
+          {#if metronomeHint}<p class="meta">{metronomeHint}</p>{/if}
           {#if calibration}<p class="meta">{calibration}</p>{/if}
         </section>
       {/if}
@@ -553,8 +624,14 @@
   .key.ok {
     background: var(--ok);
   }
-  .key.timing {
-    background: var(--warn);
+  .key.early {
+    background: var(--early);
+  }
+  .key.late {
+    background: var(--late);
+  }
+  .key.short {
+    background: var(--short);
   }
   .key.wrong {
     background: var(--bad);

@@ -125,9 +125,12 @@ describe('analyze', () => {
     const last = a.byExpected.get(4);
     expect(last?.kind === 'correct' && last.short).toBe(true);
     expect(a.clean).toBe(false);
-    expect(a.tip).toContain('G4 was cut short. Hold it for all 4 beats');
-    // Held for two and a half beats: long enough.
-    const held = notes.map((n, i) => (i === 4 ? { ...n, end: n.start + 2500 } : n));
+    expect(a.tip).toContain('G4 was cut short: you held it about a quarter of a beat instead of 4 beats. Hold it for all 4 beats');
+    // Held for half its length: still too short.
+    const half = notes.map((n, i) => (i === 4 ? { ...n, end: n.start + 2000 } : n));
+    expect(analyze(score, half).tip).toContain('about 2 beats instead of 4 beats');
+    // Held for three of its four beats: long enough.
+    const held = notes.map((n, i) => (i === 4 ? { ...n, end: n.start + 3000 } : n));
     expect(analyze(score, held).clean).toBe(true);
     // Quarter notes may be short and detached.
     const detached = notes.map((n, i) => (i < 4 ? { ...n, end: n.start + 120 } : n));
@@ -208,7 +211,58 @@ describe('analyze', () => {
     const a = analyze(score, notes);
     const o = a.byExpected.get(3);
     expect(o?.kind === 'correct' && o.timing).toBe('early');
-    expect(a.tip).toContain('early');
+    expect(a.tip).toContain('1 note came early (rushing). The F4 in bar 1, beat 4 was about a quarter of a beat early.');
+    expect(a.tip).toContain('Count aloud and wait for each beat');
+  });
+
+  it('says which way and how far, and blames the long note before an early one', () => {
+    const s = parse(`X:1\nM:4/4\nL:1/4\nQ:1/4=60\nK:C\nC2 E2 | G2 E2 | C4 |]`);
+    const notes = perform(s);
+    notes[1].start -= 500; // the second half note comes half a beat early
+    const a = analyze(s, notes);
+    expect(a.clean).toBe(false);
+    expect(a.tip).toContain('The E4 in bar 1, beat 3 was about half a beat early.');
+    expect(a.tip).toContain('It came straight after the half note: give the half note all 2 beats before you move on.');
+    const o = a.byExpected.get(1);
+    expect(o?.kind === 'correct' && Math.round(o.offsetBeats * 100) / 100).toBe(-0.5);
+
+    const dragged = perform(s);
+    dragged[2].start += 500;
+    const b = analyze(s, dragged);
+    expect(b.tip).toContain('1 note came late. The G4 in bar 2, beat 1 was about half a beat late.');
+  });
+
+  it('notices speeding up over the piece', () => {
+    const s = parse(`X:1\nM:4/4\nL:1/4\nQ:1/4=60\nK:C\nC D E F | G A B c | c B A G | F E D C |]`);
+    // Each beat a little shorter than the one before: 1000 ms down to about 700 ms.
+    let t = 1000;
+    const notes = s.notes.map((n, i) => {
+      const start = t;
+      t += 1000 - i * 20;
+      return { pitch: n.pitch, start, end: start + 500, velocity: 64 };
+    });
+    const a = analyze(s, notes);
+    expect(a.drift).not.toBeNull();
+    expect(a.drift!.endBpm).toBeGreaterThan(a.drift!.startBpm);
+    expect(a.tip).toMatch(/^You sped up: about ♩ = \d+ at the start and ♩ = \d+ by the end\./);
+    // A steady run has no drift.
+    expect(analyze(s, perform(s)).drift).toBeNull();
+  });
+
+  it('places played notes on the written beats, pauses taken out', () => {
+    const s = parse(`X:1\nM:4/4\nL:1/4\nQ:1/4=60\nK:C\nC D E F | G A B c | C4 |]`);
+    const notes = perform(s);
+    notes[1].start -= 250; // D a quarter beat early
+    for (let i = 4; i < notes.length; i++) {
+      notes[i].start += 2000; // a pause before bar 2
+      notes[i].end += 2000;
+    }
+    const a = analyze(s, notes);
+    expect(a.hesitations).toHaveLength(1);
+    expect(a.grid!.toBeat(notes[1].start)).toBeCloseTo(0.75, 1);
+    expect(a.grid!.toBeat(notes[8].start)).toBeCloseTo(8, 1);
+    const last = a.byExpected.get(8);
+    expect(last?.kind === 'correct' && last.heldBeats).toBeCloseTo(3.97, 1);
   });
 
   it('small human timing wobble is still clean', () => {
