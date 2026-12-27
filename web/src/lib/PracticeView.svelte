@@ -5,12 +5,11 @@
   import { GOAL, ladder, modeFor, streak, tempoFor, type Advance, type ItemProgress, type Mode, type Rating } from './lesson/engine';
   import { progress } from './lesson/progress.svelte';
   import type { PianoConnection } from './midi/connection.svelte';
-  import { eventsToNotes, noteName, parse, pedalSpans, withPedal } from './midi/messages';
+  import { parse, soundingNotes } from './midi/messages';
   import { TakeSegmenter, type RawTake } from './midi/segmenter';
-  import { analyze, beatsText, offsetText, pauseWhere, wherePlayed, type Analysis } from './score/analyze';
+  import { analyze, type Analysis } from './score/analyze';
   import type { Score } from './score/score';
   import ScoreView from './ui/ScoreView.svelte';
-  import TimingChart from './ui/TimingChart.svelte';
 
   let { conn }: { conn: PianoConnection } = $props();
 
@@ -118,7 +117,7 @@
     }
     const asked = bpm;
     const m = mode;
-    const a = analyze({ ...score, bpm: asked }, withPedal(eventsToNotes(raw.events, raw.durationMs), pedalSpans(raw.events, raw.durationMs)));
+    const a = analyze({ ...score, bpm: asked }, soundingNotes(raw.events, raw.durationMs));
     before = $state.snapshot(stored) as ItemProgress;
     // Every attempt is recorded straight away, whether or not it gets rated.
     const out = progress.record(exercise.id, target, m, { clean: a.clean, tempoBpm: a.tempoBpm, correct: a.correct, total: a.total, metronome: takeWithMetronome });
@@ -258,13 +257,14 @@
     return '';
   });
 
-  /** "2 early · 1 late", or that every note was on the beat. */
+  /** "2 early · 1 late · 1 cut short", or that every note was on the beat. */
   const timingSummary = $derived.by(() => {
     if (!analysis || analysis.tempoBpm === null) return '—';
     const correct = analysis.outcomes.filter((o) => o.kind === 'correct');
     const early = correct.filter((o) => o.timing === 'early').length;
     const late = correct.filter((o) => o.timing === 'late').length;
-    const parts = [early && `${early} early`, late && `${late} late`].filter(Boolean);
+    const short = correct.filter((o) => o.short).length;
+    const parts = [early && `${early} early`, late && `${late} late`, short && `${short} cut short`].filter(Boolean);
     const drift = analysis.drift ? (analysis.drift.endBpm > analysis.drift.startBpm ? 'sped up' : 'slowed down') : '';
     return [parts.length ? parts.join(' · ') : 'on the beat', drift].filter(Boolean).join(', ');
   });
@@ -276,26 +276,14 @@
     return offBeat ? 'Try the metronome: switch it on, then Count me in, and it keeps the beat going while you play.' : '';
   });
 
-  const mistakes = $derived.by(() => {
-    if (!analysis || !score) return [];
-    const list: string[] = [];
-    if (analysis.drift) {
-      const { startBpm, endBpm } = analysis.drift;
-      list.push(`${endBpm > startBpm ? 'Sped up' : 'Slowed down'}: about ♩ = ${startBpm} in the first half, ♩ = ${endBpm} in the second`);
-    }
-    for (const o of analysis.outcomes) {
-      if (o.kind === 'wrong') list.push(`Bar ${o.expected.bar}: ${noteName(o.played.pitch)} instead of ${noteName(o.expected.pitch)}`);
-      else if (o.kind === 'missed') list.push(`Bar ${o.expected.bar}: missed ${noteName(o.expected.pitch)}`);
-      else if (o.kind === 'correct') {
-        const where = wherePlayed(o.expected, score);
-        const at = `${where[0].toUpperCase()}${where.slice(1)}: ${noteName(o.expected.pitch)}`;
-        if (o.timing !== 'ok') list.push(`${at} ${offsetText(o.offsetBeats)}`);
-        if (o.short) list.push(`${at} cut short, held about ${beatsText(o.heldBeats)} of ${o.expected.beats}`);
-      }
-    }
-    for (const h of analysis.hesitations) list.push(`Pause in ${pauseWhere(h, score!)} (about ${h.extraBeats} extra beats)`);
-    if (analysis.extra) list.push(`${analysis.extra} extra note${analysis.extra > 1 ? 's' : ''}`);
-    return list;
+  /** "8/10 · 1 wrong · 1 missed · 2 extra" */
+  const notesSummary = $derived.by(() => {
+    if (!analysis) return '';
+    const parts = [`${analysis.correct}/${analysis.total}`];
+    if (analysis.wrong) parts.push(`${analysis.wrong} wrong`);
+    if (analysis.missed) parts.push(`${analysis.missed} missed`);
+    if (analysis.extra) parts.push(`${analysis.extra} extra`);
+    return parts.join(' · ');
   });
 
   const stages = [
@@ -423,23 +411,24 @@
           <h3>{analysis.clean ? 'Clean run ✓' : `${analysis.correct} of ${analysis.total} notes right`}</h3>
           <p class="tip">{analysis.tip}</p>
           <dl>
-            <div><dt>Notes</dt><dd>{analysis.correct}/{analysis.total}</dd></div>
+            <div><dt>Notes</dt><dd>{notesSummary}</dd></div>
             <div><dt>Your tempo</dt><dd>{analysis.tempoBpm ?? '—'}{analysis.tempoBpm ? ` bpm (asked ${last?.bpm})` : ''}</dd></div>
             <div><dt>Pulse</dt><dd>{steadiness(analysis.unevenness)}</dd></div>
             <div><dt>Timing</dt><dd>{timingSummary}</dd></div>
             <div><dt>Pauses</dt><dd>{analysis.hesitations.length}</dd></div>
           </dl>
           {#if detailed}
-            {#if mistakes.length}
-              <ul class="mistakes">
-                {#each mistakes as m}<li>{m}</li>{/each}
-              </ul>
-            {/if}
             <p class="legend">
               <span class="key ok"></span>right <span class="key early"></span>early ◀ <span class="key late"></span>late ▶ <span class="key short"></span>cut short
               <span class="key wrong"></span>wrong note <span class="key missed"></span>missed
             </p>
-            {#if score}<TimingChart {score} {analysis} />{/if}
+            {#if analysis.grid}
+              <p class="legend">
+                Under each line of music: the outlines are the notes as written, drawn to their length. The coloured mark shows when you played each note and the bar how long
+                it sounded; a mark left of its outline was early, right of it late.
+              </p>
+            {/if}
+
           {:else}
             <button class="quiet" onclick={() => (revealed = true)}>Show where, on the music</button>
           {/if}
@@ -599,12 +588,6 @@
   dd {
     margin: 0;
     font-weight: 500;
-  }
-  .mistakes {
-    margin: 0 0 0.8rem;
-    padding-left: 1.2rem;
-    list-style: disc;
-    color: var(--muted);
   }
   .legend {
     display: flex;

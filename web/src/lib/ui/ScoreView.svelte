@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import type { Analysis, Outcome } from '../score/analyze';
   import { scoreFromTune, type Score } from '../score/score';
+  import { clearStrip, drawStrip } from './timing-strip';
 
   let {
     abc,
@@ -46,6 +47,7 @@
     if (!score) return;
     container.querySelectorAll(CLASSES.map((c) => '.' + c).join(',')).forEach((el) => el.classList.remove(...CLASSES));
     container.querySelectorAll('.' + ARROW).forEach((el) => el.remove());
+    clearStrip(container);
     if (!analysis) return;
     const byElement = new Map<unknown, string>();
     for (const n of score.notes) {
@@ -67,9 +69,11 @@
         arrow.setAttribute('text-anchor', 'middle');
         arrow.setAttribute('font-size', '11');
         arrow.classList.add(ARROW, c);
-        svg.appendChild(arrow);
+        // In the note's own line, so it moves with the line when room opens for the timing strip.
+        (sets[0].closest('.abcjs-staff-wrapper') ?? svg).appendChild(arrow);
       }
     }
+    drawStrip(container, score, analysis);
   });
 </script>
 
@@ -98,6 +102,17 @@
   .score :global(.pc-wrong) {
     fill: var(--bad);
     color: var(--bad);
+  }
+  .score :global(.pc-strip-written) {
+    fill: var(--hover);
+    stroke: var(--muted);
+    stroke-opacity: 0.45;
+    stroke-width: 0.6;
+  }
+  .score :global(.pc-strip-label) {
+    fill: var(--muted);
+    stroke: none;
+    font-size: 7px;
   }
   .score :global(.pc-missed) {
     fill: var(--muted);

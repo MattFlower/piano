@@ -146,7 +146,8 @@ Results from Module 1 shape Module 2.
 - Estimate tempo from the player's own playing. Steadiness is judged against **the player's own pulse**. Exercises locked to the click are judged against the click, after the tap test measures speaker delay.
 - Output: wrong, missed and extra notes; stops and hesitations; evenness of pulse; balance of loudness (velocity); pedal.
 - Timing feedback says which way and how far: each note early or late in quarter beats, speeding up or slowing down (first half against second half, 10% or more), and how long notes of 2 beats or more were held (under 70% of their written length is cut short).
-- After an attempt in Learn, or when the player asks: early, late and cut-short notes get their own colours on the music, with ◀ / ▶ over early and late ones, plus a timing chart drawn to scale, comparing each written note's length with when it was played and how long it sounded.
+- After an attempt in Learn, or when the player asks: early, late and cut-short notes get their own colours on the music, with ◀ / ▶ over early and late ones. A timing strip under each line of music lines up with the noteheads: an outline for each note's written length, a mark where it was struck and a bar for how long it sounded.
+- The summary stays short: one tip, plus one line of counts (notes, tempo, pulse, timing, pauses). The details are on the music, not in a list (feedback 2026-12-27: a list got too wordy when there were many mistakes).
 - No live cursor or marker while playing: it would pull the eyes to the screen (decided 2026-12-27).
 
 **Metronome:** in Learn, the count-in can keep going as a metronome, and runs with it count toward the steps. Recall and Perform get the count-in only, so the beat has to come from the player. Each attempt records whether the metronome was on.

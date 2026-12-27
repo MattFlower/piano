@@ -1,6 +1,8 @@
 import type { Note, PedalSpan, TimedEvent } from './types';
 
 export const SUSTAIN = 64;
+/** The middle pedal: holds only the notes whose keys are down when it is pressed. */
+export const SOSTENUTO = 66;
 export const ACTIVE_SENSING = 0xfe;
 
 const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
@@ -55,23 +57,31 @@ export function eventsToNotes(events: TimedEvent[], endTime?: number): Note[] {
   return notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
 }
 
-/** How long notes actually sounded: a key released with the sustain pedal down rings on until the pedal comes up. */
-export function withPedal(notes: Note[], pedal: PedalSpan[]): Note[] {
+/**
+ * How long notes actually sounded. A note whose key is down when the sostenuto (middle)
+ * pedal goes down rings until that pedal comes up. A key released with the sustain
+ * pedal down rings on until the sustain pedal comes up.
+ */
+export function withPedal(notes: Note[], sustain: PedalSpan[], sostenuto: PedalSpan[] = []): Note[] {
   return notes.map((n) => {
-    const span = pedal.find((p) => p.start <= n.end && n.end < p.end);
-    return span ? { ...n, end: span.end } : n;
+    let end = n.end;
+    const caught = sostenuto.find((p) => n.start <= p.start && p.start < end);
+    if (caught) end = Math.max(end, caught.end);
+    const span = sustain.find((p) => p.start <= end && end < p.end);
+    if (span) end = span.end;
+    return end === n.end ? n : { ...n, end };
   });
 }
 
-/** Spans where the sustain pedal (CC64) was at or above half-way. */
-export function pedalSpans(events: TimedEvent[], endTime?: number): PedalSpan[] {
+/** Spans where the sustain pedal (CC64), or another pedal, was at or above half-way. */
+export function pedalSpans(events: TimedEvent[], endTime?: number, controller = SUSTAIN): PedalSpan[] {
   const spans: PedalSpan[] = [];
   let downAt: number | null = null;
   let last = 0;
   for (const e of events) {
     last = Math.max(last, e.t);
     const m = parse(e.data);
-    if (m.kind !== 'cc' || m.controller !== SUSTAIN) continue;
+    if (m.kind !== 'cc' || m.controller !== controller) continue;
     if (m.value >= 64 && downAt === null) downAt = e.t;
     else if (m.value < 64 && downAt !== null) {
       spans.push({ start: downAt, end: e.t });
@@ -80,4 +90,9 @@ export function pedalSpans(events: TimedEvent[], endTime?: number): PedalSpan[] 
   }
   if (downAt !== null) spans.push({ start: downAt, end: endTime ?? last });
   return spans;
+}
+
+/** Notes as they sounded in a take, with both the sustain and the sostenuto pedal applied. */
+export function soundingNotes(events: TimedEvent[], endTime: number): Note[] {
+  return withPedal(eventsToNotes(events, endTime), pedalSpans(events, endTime), pedalSpans(events, endTime, SOSTENUTO));
 }

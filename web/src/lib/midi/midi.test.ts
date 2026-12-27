@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import fixture from './fixtures/p125-session.json';
-import { eventsToNotes, noteName, pedalSpans, withPedal } from './messages';
+import { eventsToNotes, noteName, pedalSpans, soundingNotes, withPedal } from './messages';
 import { TakePlayer, type PlayerClock } from './player';
 import { TakeSegmenter, type RawTake } from './segmenter';
 import { toMidiFile } from './smf';
@@ -79,6 +79,32 @@ describe('withPedal', () => {
     const out = withPedal(notes, [{ start: 200, end: 2000 }]);
     expect(out[0].end).toBe(2000); // released at 300 with the pedal down
     expect(out[1].end).toBe(2500); // released after the pedal came up
+  });
+
+  it('holds only the notes already down when the middle pedal is pressed (as recorded on the P-125)', () => {
+    // A held C, the middle pedal pressed, the C let go, then short D and E: only the C rings on.
+    const events = [
+      { t: 0, data: [0x90, 60, 43] },
+      { t: 179, data: [0xb0, 66, 127] },
+      { t: 577, data: [0x80, 60, 64] },
+      { t: 1119, data: [0x90, 62, 48] },
+      { t: 1276, data: [0x80, 62, 64] },
+      { t: 2093, data: [0x90, 64, 59] },
+      { t: 2232, data: [0x80, 64, 64] },
+      { t: 3869, data: [0xb0, 66, 0] },
+    ];
+    const notes = soundingNotes(events, 4000);
+    expect(notes.map((n) => [n.pitch, n.end])).toEqual([
+      [60, 3869],
+      [62, 1276],
+      [64, 2232],
+    ]);
+  });
+
+  it('reads the half-pedal sweep of the right pedal as down from half-way', () => {
+    const sweep = [10, 38, 70, 127].map((v, i) => ({ t: 1200 + 30 * i, data: [0xb0, 64, v] }));
+    const up = [74, 67, 59, 39, 0].map((v, i) => ({ t: 3330 + 30 * i, data: [0xb0, 64, v] }));
+    expect(pedalSpans([...sweep, ...up], 5000)).toEqual([{ start: 1260, end: 3390 }]);
   });
 });
 

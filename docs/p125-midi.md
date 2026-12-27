@@ -12,5 +12,7 @@ Measured on 2026-12-25 with `tools/midi-probe`, Mac over USB (USB-B → USB-A �
 | Fast repeats | ~150–170 ms between notes, timing clean | Timing resolution is plenty for rhythm analysis. |
 | Active sensing | `FE` about 5×/s while connected | Use it as a **connection heartbeat**: show "piano disconnected" if it stops for >1 s. Web MIDI delivers it too; RtMidi ignores it by default. |
 | MIDI out | Notes sent to the piano play in its own voice | Ear training and demos can play through the piano. |
-| Sustain pedal | Not tested yet (pedal broken; replacement arriving ~2026-12-27) | Expect `B0 40 vv` (CC64). Check whether it sends on/off (0/127) only or half-pedal values. |
+| Sustain pedal (right) | `B0 40 vv` (CC64) with **half-pedal values**: pressing sweeps 0→127 in steps about every 30 ms (e.g. 10, 38, 70, 127), releasing sweeps back down. Measured 2026-12-27 with the three-pedal unit, from takes recorded on the iPad. | Treat 64 and above as down. Half-pedal could be judged later; not needed now. |
+| Sostenuto pedal (middle) | `B0 42 vv` (CC66), 0 or 127 only | Holds only the notes whose keys are down when it is pressed: the scoring extends those notes to the pedal release. |
+| Soft pedal (left) | `B0 43 vv` (CC67), 0 or 127 only | Changes tone, not length; ignored by the scoring. |
 | Voice change | Not seen | Unknown whether the panel sends program changes; not needed. |
